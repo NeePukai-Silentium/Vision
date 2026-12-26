@@ -1,0 +1,82 @@
+import { Theme, Motion } from "../theme.slint";
+
+// A page fades in and slides up a little when it becomes the current one.
+export component PageFrame {
+    in property <bool> active;
+    in property <duration> motion-duration: Theme.anim;
+
+    opacity: root.active ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: root.motion-duration; easing: Motion.easing; }
+
+    Rectangle {
+        property <length> animated-y: root.active ? 0 : Theme.unit * 3;
+        y: Motion.position(self.animated-y, root.absolute-position.y);
+        width: root.width;
+        height: root.height;
+        animate animated-y { duration: root.motion-duration; easing: Motion.easing; }
+        @children
+    }
+
+    // While a page appears or leaves it takes no clicks: nothing can be pressed through the animation
+    // (a page that is going away, or one that is not yet in place).
+    if root.opacity < 1: TouchArea { }
+}
+
+export component SectionTitle inherits Text {
+    color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+    font-size: Theme.font-size;
+    font-weight: 600;
+}
+
+// Rounded panel for groups of settings and lists.
+export component Card inherits Rectangle {
+    border-radius: Theme.radius;
+    background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+    border-width: Theme.hairline;
+    border-color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+}
+
+// A card with changing content keeps its neighbors moving with its height.
+export component AnimatedCard inherits Card {
+    in property <duration> motion-duration: Theme.anim;
+    clip: true;
+    height: self.preferred-height;
+    animate height { duration: root.motion-duration; easing: Motion.easing; }
+}
+
+// Picture that fills its rounded box, cropped; plain when there's no picture.
+export component Cover inherits Rectangle {
+    in property <image> source;
+    in property <bool> has-image;
+
+    border-radius: Theme.radius-small;
+    clip: true;
+    background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active : Theme.color.surface-active);
+    if root.has-image: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.source;
+        image-fit: cover;
+    }
+}
+
+// Column math for grids of equal cards.
+export global Grid {
+    public pure function columns(width: length, min-width: length, gap: length) -> int {
+        return max(1, floor((width + gap) / (min-width + gap)));
+    }
+    public pure function cell(width: length, columns: int, gap: length) -> length {
+        return (width - gap * (columns - 1)) / columns;
+    }
+    public pure function rows(count: int, columns: int) -> int {
+        return ceil(count / columns);
+    }
+    // Where cell `index` stands in a grid of `columns` cells of `cell` size with `gap` between them.
+    public pure function x(index: int, columns: int, cell: length, gap: length) -> length {
+        return mod(index, columns) * (cell + gap);
+    }
+    public pure function y(index: int, columns: int, row-height: length, gap: length) -> length {
+        return floor(index / columns) * (row-height + gap);
+    }
+}

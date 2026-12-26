@@ -1,0 +1,69 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Button, ButtonKind } from "button.slint";
+import { IconButton } from "icon-button.slint";
+import { PathText } from "path-text.slint";
+import { ProgressBar } from "progress-bar.slint";
+
+export component StatusStrip {
+    in property <bool> shown;
+    in property <bool> paused;
+    in property <bool> approximate;
+    in property <string> current;
+    in property <float> progress;
+    callback opened();
+    callback pause();
+    callback cancel();
+
+    min-height: 0px;
+    preferred-height: root.shown ? Theme.control-height + Theme.unit * 3 : 0px;
+    animate preferred-height { duration: Theme.anim; easing: Motion.easing; }
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+    visible: self.opacity > 0;
+
+    Rectangle {
+        clip: true;
+        background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+        TouchArea {
+            enabled: root.shown;
+            clicked => { root.opened(); }
+        }
+        HorizontalLayout {
+            padding-left: Theme.unit * 3;
+            padding-right: Theme.unit * 2;
+            spacing: Theme.unit * 2;
+            PathText {
+                text: root.current;
+                min-width: 0px;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                font-size: Theme.font-size;
+                color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+            }
+            Text {
+                text: (root.approximate ? "≈ " : "") + round(root.progress * 100) + " %";
+                vertical-alignment: center;
+                font-size: Theme.font-size;
+                color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+            }
+            ProgressBar {
+                width: Theme.control-height * 2;
+                y: (parent.height - self.height) / 2;
+                progress: root.progress;
+            }
+            Button {
+                enabled: root.shown;
+                kind: ButtonKind.ghost;
+                text: root.paused ? "Продолжить" : "Пауза";
+                clicked => { root.pause(); }
+            }
+            IconButton {
+                enabled: root.shown;
+                icon: Icons.x;
+                label: "Отмена";
+                clicked => { root.cancel(); }
+            }
+        }
+    }
+}

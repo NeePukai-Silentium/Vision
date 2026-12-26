@@ -1,0 +1,27 @@
+import { Theme } from "../theme.slint";
+
+// The one toast of the app: a pill in the text color with the text in the window color, like a tooltip
+// turned inside out. Where it stands and when it shows is up to the place that uses it.
+export component Toast inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: Theme.font-size;
+    in property <bool> wrap;
+    // The width the text wants on one line, for a pill that hugs it.
+    out property <length> text-width: label.preferred-width;
+    out property <length> text-height: label.preferred-height;
+
+    border-radius: self.height / 2;
+    background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+    drop-shadow-blur: Theme.unit * 6;
+    drop-shadow-color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).scrim : Theme.color.scrim).transparentize(50%);
+
+    label := Text {
+        width: parent.width - Theme.unit * 6;
+        wrap: root.wrap ? word-wrap : no-wrap;
+        text: root.text;
+        font-size: root.font-size;
+        color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).bg : Theme.color.bg);
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}

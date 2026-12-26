@@ -1,0 +1,59 @@
+import { Theme } from "../theme.slint";
+import { SectionTitle } from "page.slint";
+import { Field, FieldRow } from "fields.slint";
+
+// The theme block of every app's settings and of the debug panel's «Общие стили»: the light and the dark
+// palette side by side, then what both themes share (danger color, font, icons).
+// The fields come from the Rust side (core/src/user_theme.rs); edits go through the `Editor` global.
+export component ThemeSettings inherits VerticalLayout {
+    in property <[Field]> light;
+    in property <[Field]> dark;
+    in property <[Field]> common;
+    in property <length> window-height;
+    in property <bool> allow-custom-font;
+
+    spacing: Theme.unit * 4;
+
+    // Placed by hand: the rows size their labels from the column width, a layout would size the column from them.
+    columns := Rectangle {
+        property <length> gap: Theme.unit * 6;
+        property <length> column: max(0px, (self.width - self.gap) / 2);
+        height: max(light-column.preferred-height, dark-column.preferred-height);
+        light-column := VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: columns.column;
+            height: self.preferred-height;
+            alignment: start;
+            spacing: Theme.unit;
+            SectionTitle { text: "Светлая тема"; }
+            for field in root.light: FieldRow {
+                field: field;
+                window-height: root.window-height;
+            }
+        }
+        dark-column := VerticalLayout {
+            x: columns.column + columns.gap;
+            y: 0px;
+            width: columns.column;
+            height: self.preferred-height;
+            alignment: start;
+            spacing: Theme.unit;
+            SectionTitle { text: "Тёмная тема"; }
+            for field in root.dark: FieldRow {
+                field: field;
+                window-height: root.window-height;
+            }
+        }
+    }
+
+    if root.common.length > 0: VerticalLayout {
+        spacing: Theme.unit;
+        SectionTitle { text: "Общее"; }
+        for field in root.common: FieldRow {
+            field: field;
+            window-height: root.window-height;
+            allow-custom-font: root.allow-custom-font;
+        }
+    }
+}

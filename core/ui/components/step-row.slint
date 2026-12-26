@@ -1,0 +1,84 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Icon } from "icon.slint";
+
+component StepArrow {
+    in property <image> icon;
+    in property <color> ink;
+    in property <bool> enabled;
+    callback clicked;
+    width: Theme.unit * 6;
+    Icon {
+        width: Theme.unit * 3.5;
+        height: self.width;
+        source: root.icon;
+        colorize: root.ink;
+        opacity: !root.enabled ? 0.25 : touch.has-hover ? 1 : 0.7;
+        animate opacity { duration: Theme.anim; easing: Motion.easing; }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A row wider than its place, without a scrollbar: a triangle at each end moves it by a step, and so does the wheel.
+export component StepRow {
+    in property <length> content-width;
+    in property <length> step: Theme.control-height * 4;
+    in property <color> ink: Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text;
+    // How far from its start the row is moved.
+    in-out property <length> scroll;
+    out property <bool> overflows: root.content-width > root.width + Theme.pixel;
+    out property <length> visible-width: root.width - (root.overflows ? Theme.unit * 12 : 0px);
+    // Where the row is seen from, in this component.
+    out property <length> content-x: view.x + strip.x;
+
+    property <length> most: max(0px, root.content-width - root.visible-width);
+    property <length> shown: root.scroll;
+    animate shown { duration: Theme.anim; easing: Motion.easing; }
+
+    public function move-by(distance: length) {
+        root.scroll = clamp(root.scroll + distance, 0px, root.most);
+    }
+    // Brings a part of the row into sight.
+    public function reveal(from: length, width: length) {
+        root.scroll = clamp(min(max(root.scroll, from + width - root.visible-width), from), 0px, root.most);
+    }
+    changed most => { root.move-by(0px); }
+
+    TouchArea {
+        scroll-event(event) => {
+            let by = event.delta-y != 0 ? event.delta-y : event.delta-x;
+            if !root.overflows || by == 0 { return reject; }
+            // A notch of the wheel is 60 px.
+            root.move-by(-by / 60px * root.step);
+            accept
+        }
+        view := Rectangle {
+            x: root.overflows ? Theme.unit * 6 : 0px;
+            width: root.visible-width;
+            clip: true;
+            strip := Rectangle {
+                x: Motion.position(-root.shown, view.absolute-position.x);
+                width: max(root.content-width, view.width);
+                @children
+            }
+        }
+        if root.overflows: StepArrow {
+            x: 0px;
+            icon: Icons.triangle-left;
+            ink: root.ink;
+            enabled: root.scroll > 0;
+            clicked => { root.move-by(-root.step); }
+        }
+        if root.overflows: StepArrow {
+            x: parent.width - self.width;
+            icon: Icons.triangle-right;
+            ink: root.ink;
+            enabled: root.scroll < root.most;
+            clicked => { root.move-by(root.step); }
+        }
+    }
+}

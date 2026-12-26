@@ -1,0 +1,199 @@
+import { Look, Stage, Caption, Label, FakeWindow, FakeCard, FakeButton, FakePicture, Cursor, Key } from "demo-kit.slint";
+
+// A video is dropped into Vision, looked through, a piece is cut out of it and the rest is saved.
+export component Demo inherits Stage {
+    seconds: 17;
+
+    property <float> t: Look.time;
+    property <float> opened: Look.part(1.5, 1.9);
+    // The editing panel comes from below, and the picture makes room for it.
+    property <float> editing: Look.part(6.2, 6.9) - Look.part(12, 12.5);
+    property <float> removed: Look.part(9.7, 10.4);
+    property <float> played: root.t < 4.9 ? 0.05 + 0.035 * max(0, root.t - 1.6) : 0.62 + 0.012 * (root.t - 4.9);
+
+    window := FakeWindow {
+        x: 120 * Look.unit;
+        y: 22 * Look.unit;
+        width: 560 * Look.unit;
+        height: 364 * Look.unit;
+        title: root.opened > 0.5 ? "Отпуск.mp4" : "Vision";
+        opacity: Look.during(0, 16.7);
+
+        // Nothing is open yet.
+        Rectangle {
+            x: 60 * Look.unit;
+            y: 74 * Look.unit;
+            width: 440 * Look.unit;
+            height: 230 * Look.unit;
+            border-radius: 14 * Look.unit;
+            border-width: 1.5 * Look.unit;
+            border-color: Look.border.mix(Look.accent, 1 - Look.part(0.9, 1.3));
+            background: Look.surface.with-alpha(0.5);
+            opacity: 1 - root.opened;
+            visible: self.opacity > 0;
+            Label {
+                width: parent.width;
+                height: parent.height;
+                horizontal-alignment: center;
+                text: "Перетащите видео сюда";
+                color: Look.muted;
+            }
+        }
+
+        // The video and its line.
+        Rectangle {
+            property <float> tall: 318 - 128 * root.editing;
+            x: (parent.width - self.width) / 2;
+            y: 38 * Look.unit;
+            width: self.height * 540 / 318;
+            height: self.tall * Look.unit;
+            opacity: root.opened;
+            visible: self.opacity > 0;
+            FakePicture { width: parent.width; height: parent.height; at: root.played; }
+            line := Rectangle {
+                x: 60 * Look.unit;
+                y: parent.height - 26 * Look.unit;
+                width: 420 * Look.unit;
+                height: 5 * Look.unit;
+                border-radius: self.height / 2;
+                background: Look.ink.with-alpha(0.35);
+                opacity: 1 - min(1, root.editing * 3);
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.played;
+                    border-radius: parent.border-radius;
+                    background: Look.accent;
+                }
+                Rectangle {
+                    x: parent.width * root.played - self.width / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 13 * Look.unit;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: Look.ink;
+                }
+            }
+            // The frame under the mouse, before anything is clicked.
+            FakeCard {
+                x: line.x + line.width * 0.62 - self.width / 2;
+                y: line.y - 84 * Look.unit;
+                width: 124 * Look.unit;
+                height: 70 * Look.unit;
+                opacity: Look.during(3.7, 5.3);
+                visible: self.opacity > 0;
+                FakePicture {
+                    x: 3 * Look.unit;
+                    y: 3 * Look.unit;
+                    width: parent.width - 6 * Look.unit;
+                    height: parent.height - 6 * Look.unit;
+                    at: 0.62;
+                }
+            }
+        }
+
+        // The editing panel: the film, two cuts, the piece between them goes and the rest closes up.
+        Rectangle {
+            x: 20 * Look.unit;
+            y: Look.mix(380, 246, root.editing);
+            width: 520 * Look.unit;
+            height: 100 * Look.unit;
+            opacity: root.editing;
+            visible: self.opacity > 0;
+            for index in 12: Rectangle {
+                property <bool> cut: index >= 5 && index < 8;
+                x: (index * 43 + (index >= 5 ? 2 * Look.part(7.7, 7.8) : 0) + (index >= 8 ? 2 * Look.part(8.6, 8.7) - 133 * root.removed : 0)) * Look.unit;
+                y: 6 * Look.unit;
+                width: 42 * Look.unit;
+                height: 52 * Look.unit;
+                opacity: self.cut ? 1 - Look.part(9.5, 9.8) : 1;
+                FakePicture { width: parent.width; height: parent.height; at: index / 12; }
+                Rectangle { background: Look.accent.with-alpha(parent.cut ? 0.45 * Look.part(8.9, 9.1) : 0); }
+            }
+            for at[index] in [215, 344]: Rectangle {
+                x: at * Look.unit;
+                y: 0;
+                width: 2 * Look.unit;
+                height: 64 * Look.unit;
+                background: Look.ink;
+                opacity: (index == 0 ? Look.part(7.6, 7.8) : Look.part(8.5, 8.7)) * (1 - Look.part(9.5, 9.8));
+            }
+            FakeButton {
+                x: 400 * Look.unit;
+                y: 70 * Look.unit;
+                width: 120 * Look.unit;
+                height: 30 * Look.unit;
+                primary: true;
+                text: "Сохранить";
+                press: Look.press(11.7);
+            }
+        }
+
+        // The new file.
+        FakeCard {
+            x: 150 * Look.unit;
+            y: Look.mix(190, 176, Look.part(12.4, 12.9));
+            width: 260 * Look.unit;
+            height: 76 * Look.unit;
+            opacity: Look.during(12.4, 16.4);
+            visible: self.opacity > 0;
+            FakePicture { x: 12 * Look.unit; y: 14 * Look.unit; width: 76 * Look.unit; height: 48 * Look.unit; at: 0.3; }
+            Label {
+                x: 102 * Look.unit;
+                y: 14 * Look.unit;
+                height: 20 * Look.unit;
+                size: 14;
+                text: root.t < 14.4 ? "Сохраняется" : "Готово";
+            }
+            Rectangle {
+                x: 102 * Look.unit;
+                y: 48 * Look.unit;
+                width: 142 * Look.unit;
+                height: 6 * Look.unit;
+                border-radius: self.height / 2;
+                background: Look.active;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * Look.part(12.7, 14.4);
+                    border-radius: parent.border-radius;
+                    background: Look.accent;
+                }
+            }
+        }
+    }
+
+    // The file on its way into the window.
+    FakeCard {
+        x: Look.mix(18, 350, Look.part(0.5, 1.4));
+        y: Look.mix(300, 180, Look.part(0.5, 1.4));
+        width: 92 * Look.unit;
+        height: 62 * Look.unit;
+        opacity: Look.during(0.2, 1.8);
+        visible: self.opacity > 0;
+        FakePicture { x: 6 * Look.unit; y: 6 * Look.unit; width: 80 * Look.unit; height: 50 * Look.unit; at: 0.1; }
+    }
+    Key {
+        x: 706 * Look.unit;
+        y: 292 * Look.unit;
+        text: "Del";
+        press: Look.press(9.5);
+        opacity: Look.during(8.9, 10.4);
+        visible: self.opacity > 0;
+    }
+    Cursor {
+        property <float> to-line: Look.part(2.8, 3.7);
+        property <float> to-film: Look.part(6.6, 7.5);
+        property <float> to-second: Look.part(7.9, 8.4);
+        property <float> to-piece: Look.part(8.7, 8.95);
+        property <float> to-save: Look.part(10.7, 11.5);
+        x: (60 + 336 * Look.part(0.5, 1.4) + 56 * self.to-line - 96 * self.to-film + 129 * self.to-second - 62 * self.to-piece + 176 * self.to-save) * Look.unit;
+        y: (330 - 116 * Look.part(0.5, 1.4) + 142 * self.to-line - 58 * self.to-film + 64 * self.to-save) * Look.unit;
+        press: max(Look.press(4.9), Look.press(7.6), Look.press(8.5), Look.press(9), Look.press(11.7));
+        opacity: Look.during(0.2, 12.6);
+        visible: self.opacity > 0;
+    }
+
+    Caption { from: 0.3; to: 2.8; text: "Перетащите видео, и оно начнётся сразу"; }
+    Caption { from: 2.9; to: 6.1; text: "Нужный кадр виден ещё до перемотки"; }
+    Caption { from: 6.2; to: 11.2; text: "Лишнее вырезается прямо в плеере"; }
+    Caption { from: 11.3; to: 16.7; text: "Готовый ролик сохраняется отдельным файлом"; }
+}

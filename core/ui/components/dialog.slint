@@ -1,0 +1,57 @@
+import { Theme, Motion } from "../theme.slint";
+
+// Dimmed backdrop with a card in the middle. Content and buttons go inside as children.
+export component Dialog {
+    in property <bool> shown;
+    in property <string> title;
+    in property <length> card-width: Theme.control-height * 14;
+    // Height available to one body layout, leaving room for the title and margins.
+    out property <length> body-height-limit: max(0px, root.height - Theme.unit * 24 - heading.preferred-height);
+    callback dismissed;
+
+    opacity: root.shown ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+
+    Rectangle {
+        background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).scrim : Theme.color.scrim);
+    }
+
+    TouchArea {
+        clicked => {
+            root.dismissed();
+        }
+    }
+
+    card := Rectangle {
+        // A row of buttons is never wider than the card.
+        width: min(max(root.card-width, content.min-width), root.width - Theme.unit * 8);
+        height: content.preferred-height;
+        x: (root.width - self.width) / 2;
+        property <length> shown-offset: root.shown ? 0px : Theme.unit * 4;
+        y: Motion.position((root.height - self.height) / 2 + self.shown-offset, root.absolute-position.y);
+        animate shown-offset { duration: Theme.anim; easing: Motion.easing; }
+        border-radius: Theme.radius;
+        background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+        border-width: Theme.hairline;
+        border-color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+        drop-shadow-blur: Theme.unit * 8;
+        drop-shadow-offset-y: Theme.unit * 2;
+        drop-shadow-color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).scrim : Theme.color.scrim).transparentize(50%);
+
+        TouchArea { }
+
+        content := VerticalLayout {
+            padding: Theme.unit * 6;
+            spacing: Theme.unit * 4;
+            heading := Text {
+                text: root.title;
+                color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+                font-size: Theme.font-size;
+                font-weight: 600;
+            }
+
+            @children
+        }
+    }
+}

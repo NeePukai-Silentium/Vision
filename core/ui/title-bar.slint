@@ -1,0 +1,98 @@
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton } from "components/icon-button.slint";
+
+// Our own title bar: drag the empty part to move the window (the system move, so snapping to screen edges works),
+// double click to maximize, window buttons on the right. The app's own content goes in as children, left to right.
+// The window buttons have their own place at the right edge: however narrow the window, the content gets only what
+// is left of them (and is cut there), so the buttons never leave the window. In every app they stand window-inset
+// from the top and the right edge, whatever the height of the bar.
+export component TitleBar {
+    in property <bool> maximized;
+    // No «maximize» button (Vision's player): «minimize» moves next to «close».
+    in property <bool> maximizable: true;
+    callback empty-pressed;
+    callback minimize;
+    callback toggle-maximize;
+    callback close;
+
+    property <length> window-inset: Theme.unit * 2;
+    property <length> spacing: Theme.unit * 2;
+    // Sizes from «Общие стили» (0 — as tall as the other buttons).
+    property <length> minimize-size: Theme.minimize-button-size > 0px ? Theme.minimize-button-size : Theme.control-height;
+    property <length> maximize-size: Theme.maximize-button-size > 0px ? Theme.maximize-button-size : Theme.control-height;
+    property <length> close-size: Theme.close-button-size > 0px ? Theme.close-button-size : Theme.control-height;
+    property <length> window-icon: Theme.window-icon-size > 0px ? Theme.window-icon-size : Theme.icon-size;
+    // The window buttons with their gaps; the app's content has the rest.
+    property <length> maximize-room: root.maximizable ? root.maximize-size + root.spacing : 0px;
+    out property <length> buttons-width: root.minimize-size + root.maximize-room + root.close-size + root.spacing * 2 + root.window-inset;
+    out property <length> content-width: max(0px, root.width - root.buttons-width);
+
+    height: Theme.header-height;
+
+    // Under the controls: only presses on empty space reach it.
+    WindowMoveArea {
+        TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    root.empty-pressed();
+                }
+            }
+            double-clicked => {
+                if root.maximizable {
+                    root.toggle-maximize();
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.content-width;
+        height: root.height;
+        clip: true;
+        HorizontalLayout {
+            spacing: root.spacing;
+            @children
+        }
+    }
+
+    function button-y(size: length) -> length {
+        return root.window-inset;
+    }
+
+    IconButton {
+        x: root.width - root.window-inset - root.close-size - root.spacing - root.maximize-room - self.width;
+        y: root.button-y(self.height);
+        size: root.minimize-size;
+        icon-size: root.window-icon;
+        icon: Icons.minus;
+        clicked => {
+            root.minimize();
+        }
+    }
+
+    if root.maximizable: IconButton {
+        x: root.width - root.window-inset - root.close-size - root.spacing - self.width;
+        y: root.button-y(self.height);
+        size: root.maximize-size;
+        icon-size: root.window-icon;
+        icon: root.maximized ? Icons.window-restore : Icons.window-maximize;
+        clicked => {
+            root.toggle-maximize();
+        }
+    }
+
+    IconButton {
+        x: root.width - root.window-inset - self.width;
+        y: root.button-y(self.height);
+        size: root.close-size;
+        icon-size: root.window-icon;
+        icon: Icons.x;
+        danger-hover: true;
+        clicked => {
+            root.close();
+        }
+    }
+}

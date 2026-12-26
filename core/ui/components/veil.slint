@@ -1,0 +1,9 @@
+import { Theme, Motion } from "../theme.slint";
+
+// The one hover veil of the app: a light wash of the text color over a picture, a cover or a filler.
+// Rounding comes from where it is used.
+export component Veil inherits Rectangle {
+    in property <bool> shown;
+    background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text).with-alpha(root.shown ? 0.08 : 0);
+    animate background { duration: Theme.anim; easing: Motion.easing; }
+}

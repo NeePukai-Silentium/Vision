@@ -1,0 +1,37 @@
+import { Theme } from "../theme.slint";
+import { Segmented, Segment } from "segmented.slint";
+
+export { Segment }
+
+// A switch between two states, drawn as two parts of a pill (icons or short words) with the current one lit.
+// A press anywhere on it flips it: `toggled` asks the owner to change `on`, which stays the owner's binding.
+// Every two-state switch of the apps is one of these (view switches, light | dark, AND | OR …).
+export component Toggle {
+    // Exactly two: the "off" part first, then the "on" part.
+    in property <[Segment]> items;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <length> segment-width: Theme.control-height;
+    in property <length> control-height: Theme.control-height;
+    in property <length> icon-size: Theme.icon-size;
+    // Color of the lit part's icon.
+    in property <color> selected-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+    callback toggled;
+
+    width: pill.width;
+    height: pill.height;
+
+    pill := Segmented {
+        toggle: true;
+        enabled: root.enabled;
+        items: root.items;
+        selected: root.on ? 1 : 0;
+        segment-width: root.segment-width;
+        control-height: root.control-height;
+        icon-size: root.icon-size;
+        selected-color: root.selected-color;
+        changed(index) => {
+            root.toggled();
+        }
+    }
+}

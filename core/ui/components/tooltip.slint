@@ -1,0 +1,46 @@
+import { Theme, Motion } from "../theme.slint";
+
+// One tooltip for the whole window: whoever wants one sets the text and where (window coordinates of the point
+// under the mouse) and `shown`; the window draws `TooltipLayer` on top of everything.
+export global Tooltip {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <bool> shown;
+}
+
+// Put it last in the window, over the whole window. `origin-x` / `origin-y`: where the layer starts in the window.
+export component TooltipLayer {
+    in property <length> origin-x;
+    in property <length> origin-y;
+
+    property <length> widest: Theme.control-height * 14;
+
+    bubble := Rectangle {
+        property <length> wanted-x: Tooltip.x - root.origin-x - self.width / 2;
+        x: max(Theme.unit * 2, min(self.wanted-x, root.width - self.width - Theme.unit * 2));
+        // Under the mouse; above it when there is no room below.
+        y: Tooltip.y - root.origin-y + Theme.unit * 5 + self.height > root.height
+            ? Tooltip.y - root.origin-y - self.height - Theme.unit * 5
+            : Tooltip.y - root.origin-y + Theme.unit * 5;
+        width: min(root.widest, label.preferred-width + Theme.unit * 6);
+        height: label.preferred-height + Theme.unit * 3;
+        opacity: Tooltip.shown ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Theme.anim; easing: Motion.easing; }
+        border-radius: Theme.radius-small;
+        background: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+        drop-shadow-blur: Theme.unit * 3;
+        drop-shadow-color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).scrim : Theme.color.scrim).transparentize(40%);
+
+        label := Text {
+            x: Theme.unit * 3;
+            width: parent.width - Theme.unit * 6;
+            text: Tooltip.text;
+            color: Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y);
+            font-size: Theme.font-size;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+    }
+}

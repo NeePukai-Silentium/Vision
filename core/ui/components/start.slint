@@ -1,0 +1,187 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icon } from "icon.slint";
+import { PathText } from "path-text.slint";
+import { PageScrollArea } from "scroll-area.slint";
+import { PageFrame } from "page.slint";
+
+// The start page of a document app (Arca, Vision): a scrolling column in the middle of the window.
+// Children go top to bottom: the drop zone, then the recent files.
+export component StartPage {
+    in property <bool> active;
+    in property <length> column-width: Theme.control-height * 23.75;
+    // Empty room under the column, so the last row clears a round button in the corner.
+    in property <length> bottom-room: Theme.control-height + Theme.unit * 12;
+
+    property <length> side: max(Theme.unit * 6, (root.width - Theme.scrollbar-gutter - root.column-width) / 2);
+
+    PageFrame {
+        active: root.active;
+        width: root.width;
+        height: root.height;
+
+        PageScrollArea {
+            width: parent.width;
+            height: parent.height;
+            snap-scroll-to-pixels: true;
+            content-height: column.preferred-height;
+
+            column := VerticalLayout {
+                width: parent.width;
+                height: self.preferred-height;
+                padding-left: root.side;
+                padding-right: root.side;
+                padding-top: Theme.unit * 2;
+                padding-bottom: root.bottom-room;
+                spacing: Theme.unit * 6;
+                alignment: start;
+                @children
+            }
+        }
+    }
+}
+
+// Where files are dropped: a large icon, a line of text, and the main actions (children) under it.
+// While something is held over it, it grows a little and `text` says what will happen.
+export component DropZone inherits Rectangle {
+    in property <bool> hover;
+    in property <image> icon;
+    in property <string> text;
+    // The text tells what a drop will do (it reads like a name then, not like a hint).
+    in property <bool> telling;
+    in property <length> zone-height: Theme.control-height * 6.875;
+    in property <length> expansion: Theme.control-height * 1.5;
+
+    property <color> accent: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+    property <color> surface: Theme.at(self.absolute-position.x, self.absolute-position.y).surface;
+
+    height: root.zone-height + (root.hover ? root.expansion : 0px);
+    animate height { duration: Theme.anim; easing: Motion.easing; }
+    border-radius: Theme.radius * 1.5;
+    background: @linear-gradient(135deg, self.surface 0%, self.surface.mix(self.accent, root.hover ? 70% : 88%) 100%);
+    border-width: root.hover ? Theme.hairline * 2 : Theme.hairline;
+    border-color: root.hover ? self.accent : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+    animate border-color { duration: Theme.anim; easing: Motion.easing; }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: Theme.unit * 4;
+        padding: Theme.unit * 6;
+
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                width: Theme.icon-size * 3;
+                height: self.width;
+                source: root.icon;
+                colorize: root.accent;
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: root.telling ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text)
+                : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+            animate color { duration: Theme.anim; easing: Motion.easing; }
+            font-size: Theme.font-size;
+            font-weight: root.telling ? 600 : 400;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: Theme.unit * 4;
+            @children
+        }
+    }
+}
+
+// A muted column of a recent row (a size, a date, a length), right-aligned.
+export component RecentDetail inherits Text {
+    color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+    font-size: Theme.font-size;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+}
+
+// One file opened lately: a leading box (children: a format badge, a frame), the name over its folder, then two
+// muted columns (a size or a length, and a date). The whole row is one button.
+export component RecentRow {
+    in property <string> name;
+    in property <string> path;
+    in property <image> name-icon;
+    in property <bool> has-name-icon;
+    in property <length> lead-width: Theme.control-height * 1.75;
+    in property <length> row-height: Theme.control-height * 1.75;
+    in property <string> detail;
+    in property <length> detail-width: Theme.control-height * 3.5;
+    in property <string> date;
+    in property <length> date-width: Theme.control-height * 4.7;
+    callback clicked;
+    out property <bool> has-hover: touch.has-hover;
+
+    height: root.row-height;
+
+    Rectangle {
+        border-radius: Theme.radius-small;
+        background: touch.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover) : transparent;
+        animate background { duration: Theme.anim; easing: Motion.easing; }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.unit * 3;
+        padding-right: Theme.unit * 4;
+        spacing: Theme.unit * 4;
+
+        Rectangle {
+            width: root.lead-width;
+            @children
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: Theme.unit / 2;
+            HorizontalLayout {
+                spacing: Theme.unit * 1.5;
+                if root.has-name-icon: Icon {
+                    y: (parent.height - self.height) / 2;
+                    width: Theme.icon-size * 0.9;
+                    height: self.width;
+                    source: root.name-icon;
+                    colorize: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.name;
+                    color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+                    font-size: Theme.font-size;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+            }
+            PathText {
+                text: root.path;
+                color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+                font-size: Theme.font-size * 0.9;
+            }
+        }
+
+        if root.detail-width > 0px: RecentDetail {
+            width: root.detail-width;
+            text: root.detail;
+        }
+
+        if root.date-width > 0px: RecentDetail {
+            width: root.date-width;
+            text: root.date;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

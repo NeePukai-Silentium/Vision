@@ -1,0 +1,8 @@
+import { Theme } from "../theme.slint";
+
+// Quiet text next to controls: hints, units, values.
+export component MutedText inherits Text {
+    color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+    font-size: Theme.font-size;
+    vertical-alignment: center;
+}

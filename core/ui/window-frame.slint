@@ -1,0 +1,103 @@
+import { Theme } from "theme.slint";
+
+// Everything inside the window goes in here. Draws the window background (the light gradient) and,
+// on Windows 10, the rounded corners and the shadow inside a transparent margin (Theme.own-corners).
+// Children use the frame's coordinates; `margin` is where the frame starts in the window.
+export component WindowFrame {
+    in property <bool> maximized;
+    out property <length> margin: Theme.own-corners && !root.maximized ? Theme.shadow-margin : 0px;
+    out property <length> inner-width: root.width - root.margin * 2;
+    out property <length> inner-height: root.height - root.margin * 2;
+
+    property <length> corner: root.margin > 0 ? Theme.radius : 0px;
+
+    if root.margin > 0: Rectangle {
+        x: root.margin;
+        y: root.margin;
+        width: root.inner-width;
+        height: root.inner-height;
+        border-radius: root.corner;
+        background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).bg : Theme.color.bg);
+        drop-shadow-blur: root.margin;
+        drop-shadow-offset-y: Theme.unit / 2;
+        drop-shadow-color: Theme.dark-palette.scrim.with-alpha(0.46);
+    }
+
+    Rectangle {
+        x: root.margin;
+        y: root.margin;
+        width: root.inner-width;
+        height: root.inner-height;
+        border-radius: root.corner;
+        clip: true;
+        background: !Theme.switching ? Theme.backdrop : Theme.pour-mode > 0 ? Theme.from-backdrop : transparent;
+
+        // During a theme switch the background comes from the Rust side, with the wave front drawn in.
+        if Theme.switching && Theme.pour-mode == 0: Image {
+            width: parent.width;
+            height: parent.height;
+            source: Theme.wave-backdrop;
+            image-fit: fill;
+        }
+
+        if Theme.switching && Theme.pour-mode > 0: Path {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: self.width / 1px;
+            viewbox-height: self.height / 1px;
+            fit: ImageFit.fill;
+            fill: Theme.backdrop;
+            commands: Theme.pour-fill-path;
+        }
+
+        if Theme.switching && Theme.pour-mode > 0 && Theme.pour-hole-radius > 0px: Path {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: self.width / 1px;
+            viewbox-height: self.height / 1px;
+            fit: ImageFit.fill;
+            fill: Theme.from-backdrop;
+            commands: Theme.pour-hole-path;
+        }
+
+        @children
+
+        // Thin outline, so the frameless window doesn't blend into what's behind it.
+        if !root.maximized && (!Theme.switching || Theme.pour-mode == 0): Rectangle {
+            border-radius: root.corner;
+            border-width: Theme.hairline;
+            // One outline surrounds the whole window, so use the transition clock for its color.
+            border-color: Theme.switching
+                ? Theme.color.border.mix(Theme.from-palette.border, clamp(Theme.wave, 0, 1))
+                : Theme.color.border;
+        }
+
+        if !root.maximized && Theme.switching && Theme.pour-mode > 0: Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: self.width / 1px;
+            viewbox-height: self.height / 1px;
+            fit: ImageFit.fill;
+            fill: transparent;
+            stroke: Theme.from-palette.border;
+            stroke-width: Theme.hairline;
+            commands: Theme.pour-dry-border;
+        }
+
+        if !root.maximized && Theme.switching && Theme.pour-mode > 0: Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: self.width / 1px;
+            viewbox-height: self.height / 1px;
+            fit: ImageFit.fill;
+            fill: transparent;
+            stroke: Theme.color.border;
+            stroke-width: Theme.hairline;
+            commands: Theme.pour-wet-border;
+        }
+    }
+}

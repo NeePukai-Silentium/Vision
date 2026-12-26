@@ -1,0 +1,90 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Icon } from "icon.slint";
+import { ButtonKeys } from "button.slint";
+
+// Pill with a tag or category name. Optional counter and remove cross.
+export component TagChip {
+    in property <string> text;
+    in property <string> count;
+    in property <image> icon;
+    in property <bool> selected;
+    in property <bool> removable;
+    callback clicked;
+    callback removed;
+    // Enter or Space while the chip has keyboard focus (and a click, like `clicked`).
+    callback chosen;
+    // Width of everything around the text (paddings, icon, counter gap, cross): text width + this = chip width.
+    out property <length> chrome-width: Theme.unit * 3 + (root.removable ? Theme.unit : Theme.unit * 3)
+        + (root.icon.width > 0 ? Theme.icon-size * 0.7 + Theme.unit * 2 : 0px)
+        + (root.removable ? root.height - Theme.unit * 2 + Theme.unit * 2 : 0px);
+
+    height: Theme.control-height - Theme.unit * 2;
+
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.selected ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y).with-alpha(0.18) : touch.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+        border-width: Theme.hairline;
+        border-color: keys.has-focus ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : root.selected ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+        animate background, border-color { duration: Theme.anim; easing: Motion.easing; }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+            root.chosen();
+        }
+    }
+
+    keys := ButtonKeys {
+        activated => { root.clicked(); root.chosen(); }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.unit * 3;
+        padding-right: root.removable ? Theme.unit : Theme.unit * 3;
+        spacing: Theme.unit * 2;
+        if root.icon.width > 0: Icon {
+            width: Theme.icon-size * 0.7;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+            colorize: Theme.at(self.absolute-position.x, self.absolute-position.y).text;
+        }
+        Text {
+            text: root.text;
+            overflow: elide;
+            color: root.selected ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+        }
+
+        if root.count != "": Text {
+            text: root.count;
+            color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+        }
+        if root.removable: Rectangle {
+            width: root.height - Theme.unit * 2;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.height / 2;
+            background: remove.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active : Theme.color.surface-active) : transparent;
+            Icon {
+                width: Theme.icon-size * 0.75;
+                height: self.width;
+                source: Icons.x;
+                colorize: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+            }
+
+            remove := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.removed();
+                }
+            }
+        }
+    }
+}

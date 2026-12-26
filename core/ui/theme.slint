@@ -1,0 +1,234 @@
+// Shared look of all Silentium apps: the only place with colors, sizes and durations of the shared elements.
+// Defaults match Core\tests\styles.ini; the Rust side (core/src/styles.rs) overwrites them from that file.
+
+export struct Palette {
+    bg: color,
+    // Second color of the window background: a very light gradient from `bg` to it.
+    bg2: color,
+    surface: color,
+    surface-hover: color,
+    surface-active: color,
+    border: color,
+    text: color,
+    text-muted: color,
+    scrim: color,
+}
+
+export struct Accent {
+    color: color,
+    // Text and icons on top of the accent color.
+    text: color,
+}
+
+export global Theme {
+    in-out property <bool> dark: true;
+    // Two fixed looks: the light one and the dark one, each with its own accent (styles.ini).
+    in property <Palette> light-palette: { bg: #e6e6fa, bg2: #f1e6d9, surface: #dcdbf3, surface-hover: #d3d1ee, surface-active: #c8c5e8, border: #c5c2e2, text: #2a2545, text-muted: #6b6690, scrim: #2a254573 };
+    in property <Palette> dark-palette: { bg: #1f2238, bg2: #2a2343, surface: #2a2e4a, surface-hover: #343958, surface-active: #3f4568, border: #3a3f5e, text: #e8e9f8, text-muted: #9a9fc4, scrim: #0d0f1fb8 };
+    in property <Accent> light-accent: { color: #a6740c, text: #fffaf2 };
+    in property <Accent> dark-accent: { color: #b0c4de, text: #16202c };
+
+    out property <Palette> color: dark ? dark-palette : light-palette;
+    out property <color> accent: dark ? dark-accent.color : light-accent.color;
+    out property <color> accent-text: dark ? dark-accent.text : light-accent.text;
+    in property <color> danger: #e4587c;
+    out property <brush> backdrop: @linear-gradient(135deg, color.bg 0%, color.bg2 100%);
+
+    // Borders and separators, not configurable.
+    out property <length> hairline: 1px;
+    // One physical pixel: scrolled content snaps to it, so nothing shimmers by a pixel while scrolling.
+    // (Slint knows the scale factor only inside a window, so the Rust side sets it.)
+    in property <float> scale-factor: 1;
+    out property <length> pixel: hairline / max(scale-factor, 0.25);
+    in property <bool> gpu-motion;
+    in property <bool> ceil-motion;
+    in property <length> unit: 4px;
+    in property <length> scrollbar-width: 16px;
+    in property <length> scrollbar-gap: 8px;
+    out property <length> scrollbar-gutter: scrollbar-width + scrollbar-gap;
+    in property <length> radius: 12px;
+    out property <length> radius-small: radius / 2;
+    in property <length> control-height: 32px;
+    out property <length> header-height: control-height * 1.75;
+    in property <length> icon-size: 18px;
+    // Window buttons of the title bar (minimize, maximize, close) and their icons; 0 — like the other buttons.
+    in property <length> minimize-button-size;
+    in property <length> maximize-button-size;
+    in property <length> close-button-size;
+    in property <length> window-icon-size;
+    in property <length> font-size: 14px;
+    out property <length> title-font-size: font-size * 1.5;
+    // Family name of the font; the Rust side registers the font files.
+    in property <string> font-family;
+    // "phosphor" or "lucide", see icons.slint.
+    in property <bool> filled-icons;
+    in property <bool> choose-icon-style;
+    in property <string> icon-set: "phosphor";
+
+    in property <duration> anim-ms: 160ms;
+    // Set by the app's window. What changes while the window is minimized is simply there when it comes back: animations
+    // stand still without frames, so a message gone meanwhile would fade away only in front of the user.
+    in-out property <bool> minimized;
+    out property <duration> anim: minimized ? 0ms : anim-ms;
+    out property <duration> anim-long: anim * 2;
+    in property <string> easing-name: "ease-out-quart";
+    // The settings gear under the pointer: how far it turns (degrees), how long and how smoothly.
+    in property <float> gear-turn: 180;
+    in property <duration> gear-ms: 300ms;
+    in property <string> gear-easing: "ease-out-quart";
+
+    // Windows 10: the window draws its own rounded corners and shadow inside a transparent margin.
+    // Windows 11 rounds the corners itself.
+    in property <bool> own-corners;
+    out property <length> shadow-margin: unit * 3;
+
+    // ---- Switching dark ↔ light ----
+    // While `switching`, every element mixes `from-palette` (the old theme) with `color` (the new one) by where
+    // it is relative to a wave front that spreads from the theme button. The Rust side (core/src/theme_switch.rs)
+    // moves `wave` from 0 to 1 and draws the window background (`wave-backdrop`) with the same front.
+    // The app keeps working the whole time.
+    in property <bool> switching;
+    // How many times it began: what an app draws itself knows a new switch by it.
+    in property <int> switches;
+    in property <Palette> from-palette;
+    in property <Accent> from-accent;
+    in property <float> wave;
+    // 0 — liquid (a circle with a wavy edge), 1 — tsunami (a wavy line rolling across), 2 — ink (slow, soft blots).
+    in property <int> wave-kind;
+    // Where the wave starts, window coordinates; how far it has to go; its direction (tsunami).
+    in property <length> wave-x;
+    in property <length> wave-y;
+    in property <length> wave-reach: 1000px;
+    in property <float> wave-dir-x: 0.7;
+    in property <float> wave-dir-y: -0.7;
+    in property <image> wave-backdrop;
+    // How long a switch takes and its easing (one of the names in core/src/theme_switch.rs, `ease`).
+    in property <duration> switch-ms: 800ms;
+    in property <string> switch-easing: "ease-in-out-cubic";
+    // The theme button: its center, window coordinates. Ignored while a switch is running.
+    callback toggle-requested(x: length, y: length);
+
+    // 0: original palette wave, 1: Bézier pour, 2: trigonometric pour.
+    in property <int> transition-version;
+    in property <int> pour-mode;
+    in property <length> pour-left;
+    in property <length> pour-top;
+    in property <length> pour-width: 1px;
+    in property <length> pour-height: 1px;
+    in property <[float]> pour-levels: [1, 1, 1, 1, 1, 1];
+    in property <length> pour-drop-radius;
+    in property <length> pour-hole-radius;
+    in property <length> pour-hole-x;
+    in property <length> pour-hole-y;
+    in property <string> pour-fill-path;
+    in property <string> pour-hole-path;
+    in property <string> pour-dry-border;
+    in property <string> pour-wet-border;
+    out property <brush> from-backdrop: @linear-gradient(135deg, from-palette.bg 0%, from-palette.bg2 100%);
+
+    public pure function pour-edge(x: length) -> length {
+        let last = max(1, pour-levels.length - 1);
+        let u = clamp((x - pour-left) / max(pour-width, 1px), 0, 1) * last;
+        let index = min(last - 1, floor(u));
+        let t = u - index;
+        let blend = pour-mode >= 3 ? t : pour-mode == 2 ? (1 - cos(t * 180deg)) / 2 : t * t * (3 - 2 * t);
+        return pour-top + pour-height * (pour-levels[index] * (1 - blend) + pour-levels[index + 1] * blend);
+    }
+
+    pure function circle-distance(x: length, y: length, radius: length) -> length {
+        return radius - sqrt((x / 1px) * (x / 1px) + (y / 1px) * (y / 1px)) * 1px;
+    }
+
+    // 0 … 1: how far the new theme has reached the point (x, y), window coordinates.
+    // Keep in step with `wave_mix` in core/src/theme_switch.rs.
+    public pure function wave-mix(x: length, y: length) -> float {
+        if pour-mode > 0 {
+            let front = y - pour-edge(x);
+            let drop = pour-drop-radius > 0px ? circle-distance(x - wave-x, y - wave-y, pour-drop-radius) : front;
+            let wet = clamp(max(front, drop) / pixel + 0.5, 0, 1);
+            let hole = pour-hole-radius > 0px ? circle-distance(x - pour-hole-x, y - pour-hole-y, pour-hole-radius) : -pixel;
+            return wet * clamp(0.5 - hole / pixel, 0, 1);
+        }
+        let px = (x - wave-x) / 1px;
+        let py = (y - wave-y) / 1px;
+        let reach = wave-reach / 1px;
+        let along = wave-kind == 1 ? px * wave-dir-x + py * wave-dir-y : sqrt(px * px + py * py);
+        let across = wave-kind == 1 ? py * wave-dir-x - px * wave-dir-y : atan2(py, px) / 1deg * reach / 180;
+        let amp = reach * (wave-kind == 2 ? 0.12 : 0.07);
+        let soft = reach * (wave-kind == 2 ? 0.22 : wave-kind == 1 ? 0.05 : 0.06);
+        // Whole numbers of lobes around the circle, so the edge has no seam where the angle wraps.
+        let k1 = wave-kind == 2 ? 2 : 3;
+        let k2 = wave-kind == 2 ? 3 : 7;
+        let k3 = wave-kind == 2 ? 5 : 13;
+        let ripple = 0.55 * sin(1deg * (across / reach * k1 * 180 + wave * 260))
+            + 0.30 * sin(1deg * (across / reach * k2 * 180 - wave * 420 + 75))
+            + 0.15 * sin(1deg * (across / reach * k3 * 180 + wave * 610 + 120));
+        let front = wave * (reach + amp * 2 + soft) - amp;
+        return clamp((front + amp * ripple - along) / soft, 0, 1);
+    }
+
+    // The palette an element at (x, y) shows. Outside a switch it is simply `color`; elements call it only
+    // while `switching`, so scrolling doesn't re-evaluate anything.
+    public pure function theme-mix(x: length, y: length) -> float {
+        return switching ? wave-mix(x, y) : 1;
+    }
+
+    public pure function accent-at(x: length, y: length) -> color {
+        return switching ? accent.mix(from-accent.color, wave-mix(x, y)) : accent;
+    }
+
+    public pure function accent-text-at(x: length, y: length) -> color {
+        return switching ? accent-text.mix(from-accent.text, wave-mix(x, y)) : accent-text;
+    }
+
+    public pure function at(x: length, y: length) -> Palette {
+        if !switching { return color; }
+        let m = wave-mix(x, y);
+        return {
+            bg: color.bg.mix(from-palette.bg, m),
+            bg2: color.bg2.mix(from-palette.bg2, m),
+            surface: color.surface.mix(from-palette.surface, m),
+            surface-hover: color.surface-hover.mix(from-palette.surface-hover, m),
+            surface-active: color.surface-active.mix(from-palette.surface-active, m),
+            border: color.border.mix(from-palette.border, m),
+            text: color.text.mix(from-palette.text, m),
+            text-muted: color.text-muted.mix(from-palette.text-muted, m),
+            scrim: color.scrim.mix(from-palette.scrim, m),
+        };
+    }
+}
+
+// The easing named by Theme.easing-name. Slint can't hand an easing to Rust, so it lives apart from Theme
+// (Theme is shared with Rust, this one isn't).
+export global Motion {
+    // Snap only the rendered geometry. The animation clock and its easing keep full precision.
+    public pure function position(value: length, origin: length) -> length {
+        return Theme.ceil-motion ? ceil((origin + value) / Theme.pixel) * Theme.pixel - origin : value;
+    }
+
+    public pure function image-edge(value: length, origin: length) -> length {
+        if Theme.gpu-motion { return value; }
+        if Theme.ceil-motion { return Motion.position(value, origin); }
+        return round((origin + value) / Theme.pixel) * Theme.pixel - origin;
+    }
+
+    out property <easing> easing: Motion.easing-for(Theme.easing-name);
+    out property <easing> gear-easing: Motion.easing-for(Theme.gear-easing);
+
+    public pure function easing-for(name: string) -> easing {
+        return name == "linear" ? linear
+        : name == "ease" ? ease
+        : name == "ease-in" ? ease-in
+        : name == "ease-out" ? ease-out
+        : name == "ease-in-out" ? ease-in-out
+        : name == "ease-out-quad" ? ease-out-quad
+        : name == "ease-in-out-quad" ? ease-in-out-quad
+        : name == "ease-in-out-quart" ? ease-in-out-quart
+        : name == "ease-out-quint" ? ease-out-quint
+        : name == "ease-out-expo" ? ease-out-expo
+        : name == "ease-out-back" ? ease-out-back
+        : name == "ease-out-sine" ? ease-out-sine
+        : name == "ease-out-circ" ? ease-out-circ
+        : ease-out-quart;
+    }
+}

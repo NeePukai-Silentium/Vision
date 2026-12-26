@@ -1,0 +1,1194 @@
+import { Theme, Palette, Accent, Motion } from "../core/ui/theme.slint";
+import { Icons } from "../core/ui/icons.slint";
+import { WindowFrame } from "../core/ui/window-frame.slint";
+import { AppHeader } from "../core/ui/app-header.slint";
+import { Button, ButtonKind } from "../core/ui/components/button.slint";
+import { Dialog } from "../core/ui/components/dialog.slint";
+import { LabeledSlider } from "../core/ui/components/slider.slint";
+import { CheckBox } from "../core/ui/components/checkbox.slint";
+import { MutedText } from "../core/ui/components/label.slint";
+import { PopupMenu, MenuEntry } from "../core/ui/components/context-menu.slint";
+import { Toast } from "../core/ui/components/toast.slint";
+import { TooltipLayer } from "../core/ui/components/tooltip.slint";
+import { Toggle } from "../core/ui/components/toggle.slint";
+import { AddButton } from "../core/ui/components/add-button.slint";
+import { SettingsPage, SettingsCard, SettingsNote, SettingsChoice } from "../core/ui/components/settings-page.slint";
+import { ThemePicker, ThemeChoice, ThemeCard } from "../core/ui/components/theme-picker.slint";
+import { Canvas } from "../core/editor/ui/editor.slint";
+import { Updates, UpdateState, UpdateOffer, UpdateCard } from "../core/ui/components/updates.slint";
+import { StartScreen, RecentVideo } from "start.slint";
+import { ControlBar, SeekPreview, VideoButton, VideoPill, OnVideo, Pointer, HoverHold, Spinner, PlayPulse } from "controls.slint";
+import { ClipView, FolderItem, FilterView, PlayerHeader, FolderPanel, EdgeTab, EditPlate } from "player.slint";
+
+export { Theme, Palette, Accent, Icons, ThemeChoice, ThemeCard, MenuEntry, ClipView, FolderItem, FilterView, RecentVideo, Pointer, Updates, UpdateState }
+
+// A line of «Сведения».
+export struct InfoLine {
+    label: string,
+    value: string,
+}
+
+// The lists that open over the player.
+export enum MenuKind { more, save, frame }
+
+// The answer to the question about an edit that isn't saved, or a file that isn't written yet.
+export enum LeaveAnswer { cancel, discard, copy, overwrite, wait }
+
+export component MainWindow inherits Window {
+    changed minimized => { Theme.minimized = self.minimized; }
+    title: root.opened && root.file-name != "" ? root.file-name + " — Vision" : "Vision";
+    no-frame: true;
+    min-width: 480px;
+    min-height: 320px;
+    preferred-width: 960px;
+    preferred-height: 600px;
+    default-font-size: Theme.font-size;
+    default-font-family: Theme.font-family;
+    background: Theme.own-corners ? transparent : root.opened ? Theme.dark-palette.bg : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).bg : Theme.color.bg);
+
+    // ---- The video ----
+    in property <image> frame;
+    // How wide the video itself is: the frame may be smaller.
+    in property <int> video-width;
+    // The frame, tiny and smoothed: the blurred fill at the sides.
+    in property <image> backdrop;
+    in property <string> file-name;
+    // The name the edit will be saved under, once the user gave one; and the one in the field.
+    in property <string> new-name;
+    property <string> typed-name;
+    in-out property <bool> renaming;
+    // The edit is in no file.
+    in property <bool> unsaved;
+    in property <bool> opened;
+    // No frame of the video yet: `frame` is a small picture of it, or nothing.
+    in property <bool> loading;
+    // FFmpeg is nowhere: the folders it was looked for in, one per line.
+    in property <string> tools-missing;
+    // It is being downloaded, 0..1; below zero: it is not.
+    in-out property <float> tools-progress: -1;
+    callback fetch-tools();
+    in property <bool> drop-hover;
+    in property <bool> playing;
+    in property <bool> muted;
+    // 0..100 on the slider; the gain of the menu goes on top.
+    in-out property <float> volume: 100;
+    in property <float> duration: 1;
+    in-out property <float> position;
+    // The seek bar is being dragged: the Rust side leaves `position` alone.
+    out property <bool> scrubbing: bar.scrubbing;
+    in-out property <bool> show-remaining;
+    in property <string> subtitle-text;
+    in property <string> resumed-at;
+    in property <bool> resume-shown;
+    in property <string> toast;
+    in property <bool> toast-shown;
+    in property <bool> cinematics-available;
+
+    // ---- The hint over the seek bar ----
+    in property <image> preview;
+    in property <bool> has-preview;
+    in property <float> preview-ratio: 16 / 9;
+
+    // ---- The start page ----
+    in property <[RecentVideo]> recent;
+
+    // ---- The folder ----
+    in property <[FolderItem]> folder;
+    in property <int> folder-current: -1;
+    in property <string> folder-name;
+    in property <string> folder-path;
+    in property <string> folder-count;
+    in-out property <bool> autoplay;
+    in-out property <bool> list-open;
+
+    // ---- The lists over the player ----
+    in property <[MenuEntry]> menu-entries;
+    in property <[MenuEntry]> submenu-entries;
+    in-out property <bool> menu-open;
+    in-out property <int> submenu-of: -1;
+    in property <MenuKind> menu-kind;
+
+    // ---- Settings and «Сведения» ----
+    in-out property <bool> settings-shown;
+    in-out property <float> step: 5;
+    in-out property <float> long-step: 30;
+    in-out property <bool> resume-enabled: true;
+    in-out property <bool> seek-thumbs: true;
+    in-out property <bool> blur-fill: true;
+    // How the list of the folder opens: 0 — at the right edge, 1 — by its button in the controls.
+    in-out property <int> list-mode;
+    in-out property <bool> info-shown;
+    in property <[InfoLine]> info;
+
+    // ---- The edit ----
+    in property <bool> editing;
+    // A file is being written; `tools-locked` — of the edit that is open: it waits until then.
+    in property <bool> exporting;
+    in property <bool> tools-locked;
+    // 0..1 of that file; −1: nothing is written.
+    in property <float> progress: -1;
+    // 0 — the pieces, 1 — the filters, 2 — the colors, 3 — the compression; and which of them have changes.
+    in-out property <int> edit-tab;
+    in property <[bool]> tabs-changed;
+    // There is something to compare: the colors or the compression.
+    in property <bool> comparing;
+    changed edit-tab => { root.tab-opened(); }
+    changed editing => { if root.editing { root.tab-opened(); } }
+    in property <[ClipView]> clips;
+    in property <int> clip-count;
+    in property <int> selected-clip;
+    in property <float> playhead;
+    in property <float> edit-position;
+    in property <float> edit-duration;
+    // The pieces go to their places at once (a cut), without a slide.
+    in property <bool> track-still;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in-out property <bool> overwrite-asked;
+    in property <string> overwrite-text;
+    // Leaving the video would lose something: `leave-writing` — the file being written, otherwise the edit.
+    in-out property <bool> leave-asked;
+    // The formats the original and its copy are saved in: «MP4».
+    in property <string> original-format;
+    in property <string> copy-format;
+    in property <bool> leave-writing;
+    // Why the original can't be replaced; empty — it can.
+    in property <string> leave-refused;
+    property <bool> leave-list;
+    changed leave-asked => { root.leave-list = false; }
+    in property <string> leave-text;
+    out property <length> track-width: edit-plate.track-width;
+    out property <length> track-height: edit-plate.track-height;
+    out property <length> wave-height: edit-plate.wave-height;
+
+    // ---- The colors of the edit ----
+    in property <[FilterView]> filters;
+    in property <int> look-filter;
+    in property <float> look-strength: 1;
+    in property <[string]> look-names;
+    in property <[float]> look-values;
+
+    // ---- Its compression ----
+    in property <image> before;
+    in property <image> after;
+    in property <string> before-label;
+    in property <string> after-label;
+    // 0 — not pressed, 1 — by the quality, 2 — to an exact size.
+    in property <int> compress-mode;
+    in-out property <string> out-width;
+    in-out property <string> out-height;
+    in-out property <bool> keep-ratio: true;
+    in-out property <bool> custom-frame;
+    in property <string> frame-text;
+    in property <int> codec;
+    in-out property <string> target-mb;
+    in-out property <float> quality: 60;
+    in property <bool> has-audio;
+    in property <bool> keep-audio: true;
+    in property <string> result-size;
+    in property <string> result-change;
+    in property <bool> smaller;
+    in property <string> before-size;
+    in property <string> compress-note;
+    in property <bool> compress-note-bad;
+
+    // The frame at rest is to be shown as the file will have it.
+    callback compare-wanted();
+    callback compress-mode-picked(int);
+    callback frame-picked(int);
+    callback size-typed(bool, string);
+    callback ratio-toggled();
+    callback codec-picked(int);
+    callback target-typed(string);
+    callback quality-changed(float, bool);
+    callback audio-toggled();
+    callback export-cancel();
+
+    callback select-file();
+    callback open-recent(int);
+    callback go-home();
+    // The name for the new file: the one to start from, and what was typed.
+    callback name-wanted() -> string;
+    callback name-typed(string);
+    // The window no longer fills the screen.
+    callback window-restored();
+    callback folder-picked(int);
+    // The list of the folder is on screen: the lengths are read only for it.
+    callback folder-shown();
+    callback toggle-play();
+    // `done`: the drag is over (or it was a click).
+    callback seek(float, bool);
+    // The mouse is over this place of the seek bar (seconds): the hint's picture is wanted.
+    callback seek-hovered(float);
+    callback jump(float);
+    callback frame-step(int);
+    // 0..1 of the length (keys 0–9, Home, End).
+    callback go-to(float);
+    callback volume-changed(float);
+    callback mute();
+    callback toggle-subtitles();
+    callback speed-step(float);
+    callback neighbor(int);
+    callback from-start();
+    // To the start, and back to where it was; `false` — there is nowhere to go back to.
+    callback rewind();
+    callback rewind-back() -> bool;
+    callback menu-requested(MenuKind);
+    callback menu-activated(int);
+    callback submenu-requested(int);
+    callback submenu-activated(int);
+    callback settings-changed();
+    callback drag-window();
+
+    callback toggle-editor();
+    callback tab-opened();
+    // The page goes back to how the video is.
+    callback tab-reset(int);
+    callback split();
+    callback remove-clip();
+    callback undo();
+    callback redo();
+    // A piece of the track clicked: it is chosen and the player goes to that place of it (0..1).
+    callback clip-picked(int, float);
+    callback clip-dragged(int, float);
+    callback clip-dropped(int);
+    // A place of the edited track, 0..1.
+    callback edit-seek(float, bool);
+    callback track-resized();
+    callback overwrite();
+    callback leave-answered(LeaveAnswer);
+    callback close-window();
+    callback minimize-window();
+    callback filter-picked(int);
+    // `done`: the slider is let go.
+    callback strength-slid(float, bool);
+    callback look-slid(int, float, bool);
+    changed full-screen => { if !root.full-screen { root.window-restored(); } }
+    changed maximized => { if !root.maximized { root.window-restored(); } }
+
+    // The controls show while the mouse moves and hide after 2 s of rest (not on pause, not in a menu or panel).
+    property <bool> stirred;
+    property <int> idle-ticks;
+    property <bool> player-shown: root.opened && !root.settings-shown;
+    property <bool> watching: !root.editing;
+    property <bool> over-controls: root.player-shown
+        && (Pointer.over(stage.absolute-position.x, stage.absolute-position.y, stage.width, Theme.header-height)
+            || Pointer.over(stage.absolute-position.x, stage.absolute-position.y + bottom-area.rest-y - Theme.unit * 2, stage.width, bottom-area.height + Theme.unit * 6));
+    property <bool> controls-shown: !root.playing || root.loading || root.stirred || root.over-controls || root.menu-open || root.scrubbing
+        || root.editing || root.info-shown || root.list-shown || root.renaming;
+    // The list of the folder: there are other videos, and it is asked for (the edge, or its button). It opens where it
+    // stands and goes as soon as the mouse is off it, on any side, by more than a little.
+    property <bool> has-folder: root.folder.length > 1;
+    property <bool> list-allowed: root.player-shown && root.has-folder && root.watching;
+    property <length> edge-top: Theme.control-height + Theme.unit * 4;
+    property <length> edge-bottom: bottom-area.rest-y - Theme.unit * 3;
+    property <length> list-slack: Theme.unit * 8;
+    property <bool> over-edge: root.list-mode == 0 && (list-hold.held
+        ? Pointer.over(stage.absolute-position.x + stage.width - folder-panel.width - Theme.unit * 5 - root.list-slack,
+            stage.absolute-position.y + folder-panel.y - root.list-slack, Theme.unit * 200, folder-panel.height + root.list-slack * 2)
+        : Pointer.over(stage.absolute-position.x + stage.width - Theme.unit * 16,
+            stage.absolute-position.y + folder-panel.y, Theme.unit * 200, folder-panel.height));
+    property <bool> list-shown: root.list-allowed && (root.list-mode == 1 ? root.list-open : list-hold.held);
+    changed list-shown => {
+        if root.list-shown {
+            folder-panel.show-current();
+            root.folder-shown();
+        }
+    }
+    list-hold := HoverHold { wanted: root.list-allowed && root.over-edge; }
+
+    property <length> menu-right;
+    property <length> menu-edge;
+
+    property <length> pointer-x: Pointer.x;
+    property <length> pointer-y: Pointer.y;
+    changed pointer-x => { root.poke(); }
+    changed pointer-y => { root.poke(); }
+
+    function poke() {
+        root.stirred = true;
+        root.idle-ticks = 0;
+    }
+
+    // The user plays or pauses: the sign of it shows in the middle.
+    function play-pause() {
+        pulse.show(!root.playing);
+        root.toggle-play();
+    }
+
+    function name-new-file() {
+        root.typed-name = root.name-wanted();
+        root.renaming = true;
+    }
+
+    // «1 мин 30 с»
+    pure function span(seconds: float) -> string {
+        let whole = round(seconds);
+        let minutes = floor(whole / 60);
+        let rest = mod(whole, 60);
+        return minutes == 0 ? rest + " с" : minutes + " мин" + (rest == 0 ? "" : " " + rest + " с");
+    }
+    // Whole seconds up to half a minute, then every fifth.
+    pure function rounded-step(seconds: float) -> float {
+        return seconds < 30 ? round(seconds) : round(seconds / 5) * 5;
+    }
+
+    pure function clock(seconds: float) -> string {
+        let whole = floor(max(0, seconds));
+        let hours = floor(whole / 3600);
+        let minutes = floor(mod(whole, 3600) / 60);
+        let rest = mod(whole, 60);
+        return (hours > 0 ? hours + ":" + (minutes < 10 ? "0" : "") : "") + minutes + ":" + (rest < 10 ? "0" : "") + rest;
+    }
+
+    // Ctrl with +, − and 0 in the edit: nearer (1), farther (−1), 100 % (0).
+    property <int> zoom-way;
+    property <int> zoom-asked;
+    function ask-zoom(way: int) {
+        root.zoom-way = way;
+        root.zoom-asked += 1;
+    }
+
+    property <bool> play-after-settings;
+    function open-settings() {
+        root.menu-open = false;
+        root.renaming = false;
+        root.play-after-settings = root.opened && root.playing;
+        if root.play-after-settings { root.toggle-play(); }
+        root.settings-shown = true;
+    }
+    function close-settings() {
+        root.settings-shown = false;
+        root.settings-changed();
+        if root.play-after-settings {
+            root.play-after-settings = false;
+            root.toggle-play();
+        }
+    }
+
+    // `right` and `edge` are in the window's coordinates.
+    function open-menu(kind: MenuKind, right: length, edge: length) {
+        if root.menu-open {
+            root.menu-open = false;
+            return;
+        }
+        root.menu-right = right - stage.absolute-position.x;
+        root.menu-edge = edge - stage.absolute-position.y;
+        root.menu-requested(kind);
+    }
+
+    function escape() -> bool {
+        if root.leave-list { root.leave-list = false; return true; }
+        if root.leave-asked { root.leave-answered(LeaveAnswer.cancel); return true; }
+        if root.settings-shown { root.close-settings(); return true; }
+        if root.renaming { root.renaming = false; return true; }
+        if root.overwrite-asked { root.overwrite-asked = false; return true; }
+        if root.info-shown { root.info-shown = false; return true; }
+        if root.menu-open { root.menu-open = false; return true; }
+        if root.editing { root.toggle-editor(); return true; }
+        if root.list-open { root.list-open = false; return true; }
+        if root.full-screen { root.full-screen = false; return true; }
+        return false;
+    }
+
+    // After a field has gone, the keys are the player's again.
+    changed renaming => { if !root.renaming { keys.focus(); } }
+    changed custom-frame => { if !root.custom-frame { keys.focus(); } }
+    changed compress-mode => { keys.focus(); }
+
+    Timer {
+        interval: 250ms;
+        running: root.stirred;
+        triggered => {
+            root.idle-ticks += 1;
+            if root.idle-ticks >= 8 {
+                root.stirred = false;
+            }
+        }
+    }
+
+    forward-focus: keys;
+
+    frame := WindowFrame {
+        width: root.width;
+        height: root.height;
+        maximized: root.maximized || root.full-screen;
+        keys := FocusScope {
+            width: frame.inner-width;
+            height: frame.inner-height;
+            key-pressed(event) => {
+                root.poke();
+                if event.text == Key.Escape {
+                    if !root.escape() { root.close-window(); }
+                    return accept;
+                }
+                if !root.player-shown || root.info-shown || root.overwrite-asked || root.leave-asked || root.renaming { return reject; }
+                if !root.editing && event.modifiers.control && (event.text == "z" || event.text == "я") {
+                    root.rewind-back();
+                    return accept;
+                }
+                if root.editing && event.modifiers.control {
+                    if event.text == "=" || event.text == "+" { root.ask-zoom(1); return accept; }
+                    if event.text == "-" { root.ask-zoom(-1); return accept; }
+                    if event.text == "0" { root.ask-zoom(0); return accept; }
+                    if root.tools-locked { return accept; }
+                    if event.text == "z" || event.text == "я" || event.text == "Z" || event.text == "Я" {
+                        if event.modifiers.shift { root.redo(); } else { root.undo(); }
+                        return accept;
+                    }
+                    if event.text == "y" || event.text == "н" { root.redo(); return accept; }
+                }
+                if event.modifiers.control || event.modifiers.alt { return reject; }
+                if event.text == Key.F2 {
+                    if root.editing && !root.tools-locked { root.name-new-file(); }
+                    return accept;
+                }
+                if event.text == Key.Space || event.text == "k" || event.text == "л" { root.play-pause(); return accept; }
+                if event.text == Key.LeftArrow || event.text == Key.RightArrow {
+                    if event.text == Key.RightArrow && root.watching && root.rewind-back() { return accept; }
+                    root.jump((event.text == Key.LeftArrow ? -1 : 1) * (event.modifiers.shift ? root.long-step : root.step));
+                    return accept;
+                }
+                if event.text == "j" || event.text == "о" { root.jump(-10); return accept; }
+                if event.text == "l" || event.text == "д" { root.jump(10); return accept; }
+                if event.text == "," || event.text == "б" { root.frame-step(-1); return accept; }
+                if event.text == "." || event.text == "ю" { root.frame-step(1); return accept; }
+                if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                    root.volume = clamp(root.volume + (event.text == Key.UpArrow ? 5 : -5), 0, 100);
+                    root.volume-changed(root.volume);
+                    return accept;
+                }
+                if event.text == Key.Home {
+                    if root.watching { root.rewind(); } else { root.go-to(0); }
+                    return accept;
+                }
+                if event.text == Key.End { root.go-to(1); return accept; }
+                if event.text.character-count == 1 && event.text.is-float() {
+                    root.go-to(event.text.to-float() / 10);
+                    return accept;
+                }
+                if event.text == "[" || event.text == "х" { root.speed-step(-0.25); return accept; }
+                if event.text == "]" || event.text == "ъ" { root.speed-step(0.25); return accept; }
+                if event.text == Key.PageUp { root.neighbor(-1); return accept; }
+                if event.text == Key.PageDown { root.neighbor(1); return accept; }
+                if event.text == "m" || event.text == "ь" { root.mute(); return accept; }
+                if event.text == "c" || event.text == "с" { root.toggle-subtitles(); return accept; }
+                if event.text == "f" || event.text == "а" { root.full-screen = !root.full-screen; return accept; }
+                if event.text == "e" || event.text == "у" { root.toggle-editor(); return accept; }
+                if root.editing && !root.tools-locked && (event.text == "s" || event.text == "ы") { root.split(); return accept; }
+                if root.editing && !root.tools-locked && event.text == Key.Delete { root.remove-clip(); return accept; }
+                reject
+            }
+
+            // ======== The player: the video on the whole window, nothing above it but what floats ========
+            stage := Rectangle {
+                width: parent.width;
+                height: parent.height;
+                visible: root.player-shown;
+                // Around the video: the dark color of the theme, in both themes.
+                background: Theme.dark-palette.bg;
+                clip: true;
+
+                // The same frame, blurred, fills what the video leaves empty.
+                if root.blur-fill: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.backdrop;
+                    image-fit: cover;
+                }
+                if root.blur-fill: Rectangle {
+                    background: #00000059;
+                }
+
+                if root.watching: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.frame;
+                    image-fit: contain;
+                }
+
+                // Dragging the video moves the window (not in full screen); a click plays and pauses, a double click
+                // is full screen; any movement shows the controls.
+                if root.watching: WindowMoveArea {
+                    enabled: !root.full-screen;
+                    video-touch := TouchArea {
+                        mouse-cursor: root.full-screen && !root.controls-shown ? MouseCursor.none : MouseCursor.default;
+                        clicked => { root.play-pause(); }
+                        double-clicked => { root.full-screen = !root.full-screen; }
+                    }
+                }
+
+                // The edit: as it was and as it will be, once these differ. The video keeps its size under the panel and is
+                // made smaller by the wheel, until all of it is seen; the mouse moves it enlarged, the window otherwise.
+                if root.editing: canvas := Canvas {
+                    width: parent.width;
+                    height: parent.height;
+                    background: transparent;
+                    cover-top: Theme.control-height + Theme.unit * 4;
+                    cover-bottom: edit-plate.height + Theme.unit * 5;
+                    picture: root.frame;
+                    full-width: root.video-width;
+                    full-key: "Ctrl+0";
+                    property <int> zoom-asked: root.zoom-asked;
+                    changed zoom-asked => {
+                        if root.zoom-way == 0 { self.show-full(); } else { self.zoom-step(root.zoom-way > 0); }
+                    }
+                    compare: root.comparing;
+                    curtain: true;
+                    before: root.before;
+                    after: root.after;
+                    before-label: root.before-label;
+                    after-label: root.after-label;
+                    double-click-zooms: false;
+                    clicked => { root.play-pause(); }
+                    double-clicked => { root.full-screen = !root.full-screen; }
+                    dragged-whole => { if !root.full-screen { root.drag-window(); } }
+                    // Enlarged, the video moves under the mouse; the window is still held at the top, where a header is.
+                    if canvas.zoom > 1.0001 && !root.full-screen: WindowMoveArea {
+                        height: canvas.cover-top;
+                        y: 0;
+                        TouchArea {
+                            clicked => { root.play-pause(); }
+                            double-clicked => { root.full-screen = !root.full-screen; }
+                        }
+                    }
+                }
+
+                // A faint darkening at the edges under what floats, so light icons read on light video.
+                Rectangle {
+                    y: 0;
+                    height: Theme.header-height * 1.5;
+                    background: OnVideo.top-shade;
+                    opacity: root.controls-shown ? 1 : 0;
+                    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+                }
+                Rectangle {
+                    y: parent.height - self.height;
+                    height: bottom-area.height + Theme.unit * 14;
+                    background: OnVideo.bottom-shade;
+                    opacity: root.controls-shown && root.watching ? 1 : 0;
+                    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+                }
+
+                // The first frame isn't here yet.
+                if root.loading: Rectangle {
+                    width: Theme.control-height * 2.5;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: OnVideo.plate;
+                    Spinner { }
+                }
+
+                pulse := PlayPulse { }
+
+                // Subtitles: over the video, above the controls while they show.
+                if root.subtitle-text != "": Rectangle {
+                    // Only the way up and down is animated, not the bottom edge of the window: it must follow at once.
+                    property <length> lift: root.controls-shown ? bottom-area.height + Theme.unit * 2 : Theme.unit * 2;
+                    animate lift { duration: Theme.anim; easing: Motion.easing; }
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - self.lift - self.height - Theme.unit * 3;
+                    width: min(parent.width - Theme.unit * 10, subtitle.preferred-width + Theme.unit * 6);
+                    height: subtitle.preferred-height + Theme.unit * 3;
+                    background: Theme.dark-palette.scrim;
+                    border-radius: Theme.radius-small;
+                    subtitle := Text {
+                        x: Theme.unit * 3;
+                        y: Theme.unit * 1.5;
+                        width: parent.width - Theme.unit * 6;
+                        text: root.subtitle-text;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                        color: Theme.dark-palette.text;
+                        font-size: Theme.font-size * 1.2;
+                    }
+                }
+
+                // ---- Bottom: the controls, no card under them ----
+                bottom-area := Rectangle {
+                    property <length> rest-y: parent.height - self.height - Theme.unit * 2;
+                    property <length> sunk: root.controls-shown && root.watching ? 0px : Theme.unit * 4;
+                    x: Theme.unit * 3;
+                    y: self.rest-y + self.sunk;
+                    width: parent.width - Theme.unit * 6;
+                    height: bar.height;
+                    opacity: root.controls-shown && root.watching ? 1 : 0;
+                    visible: self.opacity > 0;
+                    animate sunk, opacity { duration: Theme.anim; easing: Motion.easing; }
+                    property <float> hover-at: bar.seek-hover-value;
+                    changed hover-at => {
+                        if bar.seek-hover && root.seek-thumbs { root.seek-hovered(self.hover-at); }
+                    }
+
+                    bar := ControlBar {
+                        width: parent.width;
+                        playing: root.playing;
+                        muted: root.muted;
+                        volume <=> root.volume;
+                        duration: root.duration;
+                        position <=> root.position;
+                        show-remaining <=> root.show-remaining;
+                        list-button: root.has-folder && root.list-mode == 1;
+                        list-open: root.list-open;
+                        menu-open: root.menu-open;
+                        full-screen: root.full-screen;
+                        rewind => { root.rewind(); }
+                        toggle-play => { root.play-pause(); }
+                        mute => { root.mute(); }
+                        volume-changed(value) => { root.volume-changed(value); }
+                        seek(value, done) => { root.seek(value, done); }
+                        toggle-list => { root.list-open = !root.list-open; }
+                        toggle-menu(right) => {
+                            root.open-menu(MenuKind.more, right, stage.absolute-position.y + bottom-area.rest-y - Theme.unit * 2);
+                        }
+                        toggle-editor => { root.toggle-editor(); }
+                        toggle-full-screen => { root.full-screen = !root.full-screen; }
+                    }
+                }
+
+                // The place under the mouse: its picture (when the setting is on and it is ready) and its time.
+                if root.watching && (bar.seek-hover || bar.scrubbing): SeekPreview {
+                    property <float> value: bar.scrubbing ? root.position : bar.seek-hover-value;
+                    has-picture: root.seek-thumbs && root.has-preview && !bar.scrubbing;
+                    picture: root.preview;
+                    ratio: root.preview-ratio;
+                    time: root.clock(self.value);
+                    x: clamp(bottom-area.x + bar.seek-hover-x - self.width / 2, Theme.unit * 2, parent.width - self.width - Theme.unit * 2);
+                    // Above the buttons too, when they are over the bar in a narrow window.
+                    y: bottom-area.y - self.height - Theme.unit;
+                }
+
+                // ---- The edit ----
+                edit-plate := EditPlate {
+                    x: Theme.unit * 3;
+                    width: parent.width - Theme.unit * 6;
+                    y: parent.height - self.height - Theme.unit * 3;
+                    opacity: root.editing ? 1 : 0;
+                    visible: self.opacity > 0;
+                    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+                    tab <=> root.edit-tab;
+                    tabs-changed: root.tabs-changed;
+                    locked: root.tools-locked;
+                    progress: root.progress;
+                    busy: root.exporting;
+                    reset(tab) => { root.tab-reset(tab); }
+                    save(right) => { root.open-menu(MenuKind.save, right, edit-plate.absolute-position.y - Theme.unit); }
+                    stop-saving => { root.export-cancel(); }
+                    close => { root.toggle-editor(); }
+
+                    playing: root.playing;
+                    muted: root.muted;
+                    volume <=> root.volume;
+                    position: root.edit-position;
+                    duration: root.edit-duration;
+                    can-undo: root.can-undo;
+                    can-redo: root.can-redo;
+                    toggle-play => { root.play-pause(); }
+                    mute => { root.mute(); }
+                    volume-changed(value) => { root.volume-changed(value); }
+                    undo => { root.undo(); }
+                    redo => { root.redo(); }
+                    seek(at, done) => { root.edit-seek(at, done); }
+
+                    clips: root.clips;
+                    count: root.clip-count;
+                    selected: root.selected-clip;
+                    playhead: root.playhead;
+                    still: root.track-still;
+                    changed track-width => { root.track-resized(); }
+                    split => { root.split(); }
+                    remove-clip => { root.remove-clip(); }
+                    picked(row, at) => { root.clip-picked(row, at); }
+                    dragged-to(row, at) => { root.clip-dragged(row, at); }
+                    dropped(row) => { root.clip-dropped(row); }
+
+                    filters: root.filters;
+                    filter: root.look-filter;
+                    strength: root.look-strength;
+                    names: root.look-names;
+                    values: root.look-values;
+                    filter-picked(index) => { root.filter-picked(index); }
+                    strength-slid(value, done) => { root.strength-slid(value, done); }
+                    slid(index, value, done) => { root.look-slid(index, value, done); }
+
+                    press-mode: root.compress-mode;
+                    result-size: root.result-size;
+                    result-change: root.result-change;
+                    smaller: root.smaller;
+                    before-text: root.before-size;
+                    note: root.compress-note;
+                    note-bad: root.compress-note-bad;
+                    quality <=> root.quality;
+                    target-mb <=> root.target-mb;
+                    codec: root.codec;
+                    frame-text: root.frame-text;
+                    custom-frame: root.custom-frame;
+                    out-width <=> root.out-width;
+                    out-height <=> root.out-height;
+                    keep-ratio: root.keep-ratio;
+                    has-audio: root.has-audio;
+                    keep-audio: root.keep-audio;
+                    mode-picked(index) => { root.compress-mode-picked(index); }
+                    quality-changed(value, done) => { root.quality-changed(value, done); }
+                    target-typed(text) => { root.target-typed(text); }
+                    codec-picked(index) => { root.codec-picked(index); }
+                    frame-clicked(left) => { root.open-menu(MenuKind.frame, left + menu.list-width, edit-plate.absolute-position.y - Theme.unit); }
+                    size-typed(width, text) => { root.size-typed(width, text); }
+                    ratio-toggled => { root.ratio-toggled(); }
+                    audio-toggled => { root.audio-toggled(); }
+                }
+
+                // «Продолжено с 12:34 · С начала»
+                resume-plate := Rectangle {
+                    x: Theme.unit * 4;
+                    y: bottom-area.rest-y - self.height - Theme.unit * 2;
+                    width: resume-row.preferred-width;
+                    height: Theme.control-height;
+                    border-radius: self.height / 2;
+                    background: OnVideo.plate-hover;
+                    opacity: root.resume-shown && root.watching ? 1 : 0;
+                    visible: self.opacity > 0;
+                    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+                    resume-row := HorizontalLayout {
+                        padding-left: Theme.unit * 4;
+                        padding-right: Theme.unit * 4;
+                        spacing: Theme.unit * 3;
+                        Text {
+                            text: "Продолжено с " + root.resumed-at;
+                            vertical-alignment: center;
+                            color: OnVideo.ink;
+                        }
+                        Rectangle {
+                            width: again.preferred-width;
+                            again := Text {
+                                text: "С начала";
+                                vertical-alignment: center;
+                                font-weight: 600;
+                                color: from-start.has-hover ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : OnVideo.ink;
+                            }
+                            from-start := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.from-start(); }
+                            }
+                        }
+                    }
+                }
+
+                // ---- The other videos of the folder, at the right edge ----
+                edge-tab := EdgeTab {
+                    property <length> long: root.list-shown ? max(Theme.control-height * 2, folder-panel.height - Theme.unit * 4) : Theme.control-height * 2;
+                    animate long { duration: Theme.anim * 1.5; easing: Motion.easing; }
+                    open: root.list-shown;
+                    x: parent.width - self.width - Theme.unit * 1.5;
+                    y: folder-panel.y + (folder-panel.height - self.height) / 2;
+                    height: self.long;
+                    opacity: root.list-allowed && root.list-mode == 0 && root.controls-shown ? 1 : 0;
+                    visible: self.opacity > 0;
+                    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+                }
+                folder-panel := FolderPanel {
+                    property <length> away: root.list-shown ? 0px : Theme.unit * 6;
+                    width: min(Theme.control-height * 10, parent.width * 0.66);
+                    x: parent.width - self.width - Theme.unit * (root.list-mode == 0 ? 5 : 3) + self.away;
+                    // Its middle at the middle of the window, as far as the header and the controls let it.
+                    y: max(root.edge-top, min(root.edge-bottom - self.height, (parent.height - self.height) / 2));
+                    height: max(Theme.control-height * 4, min(self.wanted-height, root.edge-bottom - root.edge-top));
+                    opacity: root.list-shown ? 1 : 0;
+                    visible: self.opacity > 0;
+                    animate away, opacity { duration: Theme.anim; easing: Motion.easing; }
+                    folder-name: root.folder-name;
+                    folder-path: root.folder-path;
+                    count-text: root.folder-count;
+                    items: root.folder;
+                    current: root.folder-current;
+                    autoplay: root.autoplay;
+                    picked(index) => { root.folder-picked(index); }
+                    neighbor(step) => { root.neighbor(step); }
+                    toggle-autoplay => {
+                        root.autoplay = !root.autoplay;
+                        root.settings-changed();
+                    }
+                }
+
+                // A click past the name leaves it as it was.
+                if root.renaming: TouchArea {
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.down { root.renaming = false; }
+                    }
+                }
+                // ---- Top: the settings and the file on the left, the actions and the window's buttons on the right ----
+                PlayerHeader {
+                    x: Theme.unit * 3;
+                    y: Theme.unit * 2;
+                    room: corner-row.x - Theme.unit * 5;
+                    file-name: root.editing && root.new-name != "" ? root.new-name : root.file-name;
+                    stem: root.typed-name;
+                    nameable: root.editing && !root.tools-locked;
+                    unsaved: root.unsaved;
+                    renaming <=> root.renaming;
+                    opacity: root.controls-shown ? 1 : 0;
+                    visible: self.opacity > 0;
+                    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+                    settings => { root.open-settings(); }
+                    home => { root.go-home(); }
+                    name => { root.name-new-file(); }
+                    named(name) => { root.name-typed(name); }
+                }
+                corner-row := HorizontalLayout {
+                    x: parent.width - self.width - Theme.unit * 2;
+                    y: Theme.unit * 2;
+                    width: self.preferred-width;
+                    height: Theme.control-height;
+                    spacing: Theme.unit;
+                    opacity: root.controls-shown ? 1 : 0;
+                    visible: self.opacity > 0;
+                    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+                    VideoButton {
+                        icon: Icons.minus;
+                        clicked => { root.minimize-window(); }
+                    }
+                    VideoButton {
+                        icon: Icons.x;
+                        danger-hover: true;
+                        clicked => { root.close-window(); }
+                    }
+                }
+
+                // ---- The lists and their submenus ----
+                if root.menu-open: TouchArea {
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.down {
+                            root.menu-open = false;
+                        }
+                    }
+                }
+                menu := PopupMenu {
+                    property <length> margin: Theme.unit * 2;
+                    x: clamp(root.menu-right - self.width, self.margin, max(self.margin, parent.width - self.width - self.margin));
+                    y: max(self.margin, root.menu-edge - self.height);
+                    glass: true;
+                    list-width: Theme.control-height * 8;
+                    available-width: max(0px, parent.width - Theme.unit * 4);
+                    available-height: max(0px, root.menu-edge - self.margin);
+                    shown: root.menu-open;
+                    entries: root.menu-entries;
+                    check-space: root.menu-kind != MenuKind.save;
+                    highlighted: root.submenu-of;
+                    activated(index) => { root.menu-activated(index); }
+                    scrolled => { root.submenu-of = -1; }
+                    hovered(index, row-y) => {
+                        submenu.row-y = row-y;
+                        if root.menu-entries[index].submenu {
+                            root.submenu-requested(index);
+                        } else {
+                            root.submenu-of = -1;
+                        }
+                    }
+                }
+                submenu := PopupMenu {
+                    property <length> row-y;
+                    property <bool> fits-left: menu.x - self.width > 0;
+                    x: self.fits-left ? menu.x - self.width + Theme.unit : min(menu.x + menu.width - Theme.unit, parent.width - self.width);
+                    y: max(Theme.unit * 2, min(menu.y + self.row-y - Theme.unit, parent.height - self.height - Theme.unit * 2));
+                    list-width: Theme.control-height * 6;
+                    available-width: menu.available-width;
+                    glass: true;
+                    available-height: max(0px, parent.height - Theme.unit * 4);
+                    shown: root.menu-open && root.submenu-of >= 0;
+                    entries: root.submenu-entries;
+                    check-space: root.menu-kind != MenuKind.save;
+                    activated(index) => { root.submenu-activated(index); }
+                }
+
+                // ---- «Сведения» ----
+                Dialog {
+                    width: parent.width;
+                    height: parent.height;
+                    shown: root.info-shown;
+                    title: "Сведения";
+                    card-width: min(Theme.unit * 130, parent.width - Theme.unit * 8);
+                    dismissed => { root.info-shown = false; }
+                    for line in root.info: HorizontalLayout {
+                        spacing: Theme.unit * 3;
+                        MutedText { text: line.label; width: Theme.control-height * 2.6; vertical-alignment: top; }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: line.value;
+                            wrap: word-wrap;
+                            color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        Button { text: "Закрыть"; clicked => { root.info-shown = false; } }
+                    }
+                }
+
+                // ---- The edit in the place of the original ----
+                Dialog {
+                    width: parent.width;
+                    height: parent.height;
+                    shown: root.overwrite-asked;
+                    title: "Перезаписать оригинал?";
+                    dismissed => { root.overwrite-asked = false; }
+                    Text {
+                        text: root.overwrite-text;
+                        wrap: word-wrap;
+                        color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: Theme.unit * 2;
+                        Button { text: "Отмена"; clicked => { root.overwrite-asked = false; } }
+                        Button {
+                            text: "Перезаписать";
+                            kind: ButtonKind.primary;
+                            clicked => {
+                                root.overwrite-asked = false;
+                                root.overwrite();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ======== The start page and the settings: as in Arca ========
+            if !root.player-shown: Rectangle {
+                width: parent.width;
+                height: parent.height;
+
+                header := AppHeader {
+                    y: 0;
+                    width: parent.width;
+                    title: "Vision";
+                    maximized: root.maximized;
+                    settings-open: root.settings-shown;
+                    settings-clicked => {
+                        if root.settings-shown { root.close-settings(); } else { root.open-settings(); }
+                    }
+                    home-clicked => { root.close-settings(); }
+                    minimize => { root.minimize-window(); }
+                    toggle-maximize => { root.maximized = !root.maximized; }
+                    close => { root.close-window(); }
+                }
+
+                StartScreen {
+                    y: header.height;
+                    width: parent.width;
+                    height: parent.height - header.height;
+                    active: !root.settings-shown;
+                    drop-hover: root.drop-hover;
+
+                    tools-missing: root.tools-missing;
+                    tools-progress: root.tools-progress;
+                    fetch-tools => { root.fetch-tools(); }
+                    recent: root.recent;
+                    open-recent(index) => { root.open-recent(index); }
+                }
+
+                SettingsPage {
+                    y: header.height;
+                    width: parent.width;
+                    height: parent.height - header.height;
+                    active: root.settings-shown;
+
+                    SettingsCard {
+                        title: "Тема";
+                        ThemePicker {
+                            app-name: "Vision";
+                            card-width: Theme.unit * 40;
+                        }
+                    }
+                    UpdateCard { app-name: "Vision"; }
+                    SettingsCard {
+                        title: "Просмотр";
+                        CheckBox {
+                            text: "Кадры при наведении на полосу перемотки";
+                            checked <=> root.seek-thumbs;
+                            toggled(c) => { root.settings-changed(); }
+                        }
+                        CheckBox {
+                            text: "Размытый кадр по краям, если видео не заполняет окно";
+                            checked <=> root.blur-fill;
+                            toggled(c) => { root.settings-changed(); }
+                        }
+                        CheckBox {
+                            text: "Продолжать с места остановки";
+                            checked <=> root.resume-enabled;
+                            toggled(c) => { root.settings-changed(); }
+                        }
+                        CheckBox {
+                            text: "Автоматически включать следующее видео из папки";
+                            checked <=> root.autoplay;
+                            toggled(c) => { root.settings-changed(); }
+                        }
+                        SettingsChoice {
+                            text: "Список видео папки";
+                            first: "у правого края";
+                            second: "кнопкой в управлении";
+                            on: root.list-mode == 1;
+                            toggled => {
+                                root.list-mode = 1 - root.list-mode;
+                                root.list-open = false;
+                                root.settings-changed();
+                            }
+                        }
+                        SettingsNote {
+                            text: "Соседние видео папки — PgUp и PgDn.";
+                        }
+                    }
+                    SettingsCard {
+                        title: "Перемотка";
+                        LabeledSlider {
+                            label: "← / →";
+                            minimum: 1;
+                            maximum: 30;
+                            reset-value: 5;
+                            value <=> root.step;
+                            display: round(root.step) + " с";
+                            released(v) => { root.step = round(v); root.settings-changed(); }
+                        }
+                        LabeledSlider {
+                            label: "Shift + ← / →";
+                            minimum: 1;
+                            maximum: 300;
+                            reset-value: 30;
+                            value <=> root.long-step;
+                            display: root.span(root.rounded-step(root.long-step));
+                            released(v) => { root.long-step = root.rounded-step(v); root.settings-changed(); }
+                        }
+                    }
+                }
+
+                // The main action of the start: open a video.
+                AddButton {
+                    x: parent.width - self.width - Theme.unit * 6;
+                    y: parent.height - self.height - Theme.unit * 6;
+                    opacity: root.settings-shown || root.tools-missing != "" ? 0 : 1;
+                    visible: self.opacity > 0;
+                    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+                    icon: Icons.folder-open;
+                    label: "Открыть видео";
+                    clicked => { root.select-file(); }
+                }
+
+                // Light | dark, in the bottom left corner as in Arca.
+                Toggle {
+                    x: Theme.unit * 6;
+                    y: parent.height - self.height - Theme.unit * 6;
+                    opacity: root.settings-shown ? 0 : 1;
+                    visible: self.opacity > 0;
+                    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+                    items: [{ icon: Icons.sun }, { icon: Icons.moon }];
+                    on: Theme.dark;
+                    toggled => {
+                        Theme.toggle-requested(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
+                    }
+                }
+            }
+
+            UpdateOffer {
+                x: (parent.width - self.width) / 2;
+                y: root.player-shown ? root.edge-top : Theme.header-height + Theme.unit * 2;
+                available-width: parent.width - Theme.unit * 8;
+            }
+
+            // Messages: over everything at the bottom, never moving the video.
+            Toast {
+                // From the bottom edge: only this is animated, so a resized window keeps the message in its place.
+                property <length> rest: !root.player-shown ? Theme.unit * 4
+                    : root.editing ? edit-plate.height + Theme.unit * 3
+                    : root.controls-shown ? bottom-area.height + Theme.unit * 2 : 0px;
+                // Over «Продолжено с …» while it is there.
+                property <bool> meets: root.player-shown && resume-plate.visible;
+                property <length> lift: (self.meets ? max(self.rest, parent.height - resume-plate.y - Theme.unit) : self.rest)
+                    - (root.toast-shown ? 0 : Theme.unit * 4);
+                x: (parent.width - self.width) / 2;
+                width: min(parent.width - Theme.unit * 8, self.text-width + Theme.unit * 8);
+                height: Theme.control-height + Theme.unit * 2;
+                y: Motion.position(parent.height - self.lift - self.height - Theme.unit * 3, parent.absolute-position.y);
+                opacity: root.toast-shown ? 1 : 0;
+                visible: self.opacity > 0;
+                animate lift, opacity { duration: Theme.anim; easing: Motion.easing; }
+                text: root.toast;
+            }
+
+            // ---- Something would be lost: over the settings too, the window can be closed from there ----
+            leave-dialog := Dialog {
+                width: parent.width;
+                height: parent.height;
+                shown: root.leave-asked;
+                title: root.leave-writing ? "Видео ещё записывается" : "Сохранить изменения?";
+                dismissed => { root.leave-answered(LeaveAnswer.cancel); }
+                Text {
+                    text: root.leave-text;
+                    wrap: word-wrap;
+                    color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+                }
+                if !root.leave-writing && root.leave-refused != "": Text {
+                    text: root.leave-refused;
+                    wrap: word-wrap;
+                    color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.unit * 2;
+                    Button { text: "Отмена"; kind: ButtonKind.ghost; clicked => { root.leave-answered(LeaveAnswer.cancel); } }
+                    Button {
+                        text: root.leave-writing ? "Закрыть сейчас" : "Не сохранять";
+                        kind: ButtonKind.danger;
+                        clicked => { root.leave-answered(LeaveAnswer.discard); }
+                    }
+                    if root.leave-writing: Button {
+                        text: "Дождаться";
+                        kind: ButtonKind.primary;
+                        clicked => { root.leave-answered(LeaveAnswer.wait); }
+                    }
+                    if !root.leave-writing: Button {
+                        text: root.leave-refused == "" ? "Сохранить" : "Сохранить копию";
+                        kind: ButtonKind.primary;
+                        opens: root.leave-refused == "";
+                        enabled: !root.exporting;
+                        clicked => {
+                            if root.leave-refused != "" {
+                                root.leave-answered(LeaveAnswer.copy);
+                            } else {
+                                leave-menu.right = self.absolute-position.x + self.width - leave-dialog.absolute-position.x;
+                                leave-menu.top = self.absolute-position.y + self.height + Theme.unit - leave-dialog.absolute-position.y;
+                                root.leave-list = !root.leave-list;
+                            }
+                        }
+                    }
+                }
+            }
+            if root.leave-list: TouchArea {
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down { root.leave-list = false; }
+                }
+            }
+            leave-menu := PopupMenu {
+                property <length> right;
+                property <length> top;
+                x: max(0px, self.right - self.width);
+                y: min(self.top, parent.height - self.height - Theme.unit * 2);
+                list-width: Theme.control-height * 5.5;
+                shown: root.leave-list;
+                entries: [
+                    { icon: Icons.floppy-disk, text: "Как оригинал", trailing: root.original-format },
+                    { icon: Icons.copy, text: "Как копию", trailing: root.copy-format },
+                ];
+                activated(index) => {
+                    root.leave-list = false;
+                    root.leave-answered(index == 0 ? LeaveAnswer.overwrite : LeaveAnswer.copy);
+                }
+            }
+
+            TooltipLayer {
+                width: parent.width;
+                height: parent.height;
+                origin-x: frame.margin;
+                origin-y: frame.margin;
+            }
+        }
+    }
+}

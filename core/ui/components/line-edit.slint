@@ -1,0 +1,109 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// Text field. `pill` rounds the ends fully (search); `multiline` wraps the text and scrolls it.
+export component LineEdit {
+    in property <image> icon;
+    in property <string> placeholder;
+    in-out property <string> text;
+    in property <bool> multiline;
+    in property <bool> pill;
+    // Hides what is typed (passwords).
+    in property <bool> password;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(text: string);
+    callback accepted(text: string);
+
+    min-height: Theme.control-height;
+    preferred-width: Theme.control-height * 7;
+
+    forward-focus: input;
+
+    public function clipboard-shortcut(event: KeyEvent) -> EventResult {
+        if !input.has-focus || !event.modifiers.control || event.modifiers.alt || event.modifiers.shift {
+            return reject;
+        }
+        if event.text == "a" || event.text == "A" || event.text == "ф" || event.text == "Ф" {
+            input.select-all();
+            return accept;
+        }
+        if event.text == "c" || event.text == "C" || event.text == "с" || event.text == "С" {
+            input.copy();
+            return accept;
+        }
+        if event.text == "v" || event.text == "V" || event.text == "м" || event.text == "М" {
+            input.paste();
+            return accept;
+        }
+        return reject;
+    }
+
+    Rectangle {
+        border-radius: root.pill ? self.height / 2 : Theme.radius-small;
+        background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+        border-width: Theme.hairline;
+        // A pill (search) has no frame until it has the keyboard.
+        border-color: input.has-focus ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : root.pill ? transparent : touch.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active : Theme.color.surface-active) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+        animate border-color { duration: Theme.anim; easing: Motion.easing; }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            input.focus();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: root.pill ? Theme.unit * 4 : Theme.unit * 3;
+        padding-right: root.pill ? Theme.unit * 4 : Theme.unit * 3;
+        padding-top: root.multiline ? Theme.unit * 2 : 0;
+        padding-bottom: root.multiline ? Theme.unit * 2 : 0;
+        spacing: Theme.unit * 2;
+        if root.icon.width > 0: Icon {
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+            colorize: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+        }
+        area := Rectangle {
+            clip: true;
+            Text {
+                width: 100%;
+                height: 100%;
+                text: root.placeholder;
+                visible: input.text == "";
+                color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+                font-size: Theme.font-size;
+                vertical-alignment: root.multiline ? top : center;
+                overflow: elide;
+            }
+
+            // Long text in a multiline field scrolls with the wheel.
+            flick := Flickable {
+                width: 100%;
+                height: 100%;
+                content-height: max(area.height, input.preferred-height);
+                interactive: root.multiline;
+                input := TextInput {
+                    width: 100%;
+                    height: max(area.height, self.preferred-height);
+                    text <=> root.text;
+                    color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+                    selection-background-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y).with-alpha(0.35);
+                    selection-foreground-color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+                    font-size: Theme.font-size;
+                    vertical-alignment: root.multiline ? top : center;
+                    single-line: !root.multiline;
+                    input-type: root.password ? InputType.password : InputType.text;
+                    wrap: root.multiline ? word-wrap : no-wrap;
+                    edited => {
+                        root.edited(self.text);
+                    }
+                    accepted => {
+                        root.accepted(self.text);
+                    }
+                }
+            }
+        }
+    }
+}

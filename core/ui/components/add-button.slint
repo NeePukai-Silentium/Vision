@@ -1,0 +1,47 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Icon } from "icon.slint";
+import { ButtonKeys } from "button.slint";
+
+// The main action of a page: a round accent button in the bottom right corner (a plus on collection pages,
+// «open» on a start page). `label` is for screen readers. Opaque, so it reads over the cards scrolling under it.
+export component AddButton {
+    in property <string> label;
+    in property <image> icon: Icons.plus;
+    in property <length> size: Theme.control-height * 1.75;
+    callback clicked;
+
+    width: root.size;
+    height: self.width;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        property <color> accent: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+        property <color> ink: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+        border-radius: self.height / 2;
+        background: touch.pressed ? self.accent.mix(self.ink.mix(black, 50%), 80%)
+            : touch.has-hover || keys.has-focus ? self.accent.mix(self.ink, 88%)
+            : self.accent;
+        drop-shadow-blur: Theme.unit * 4;
+        drop-shadow-color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).scrim : Theme.color.scrim).transparentize(60%);
+        animate background { duration: Theme.anim; easing: Motion.easing; }
+    }
+
+    Icon {
+        width: Theme.icon-size * 1.35;
+        height: self.width;
+        source: root.icon;
+        colorize: Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y);
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    keys := ButtonKeys {
+        activated => { root.clicked(); }
+    }
+}

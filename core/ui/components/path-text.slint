@@ -1,0 +1,80 @@
+import { Theme } from "../theme.slint";
+import { Tooltip } from "tooltip.slint";
+
+// A file or folder path. The Rust side hands it over with break hints after "\" and "/" (core/src/text.rs,
+// `path`). With `wrap` it goes on more lines, breaking only there (and after ":"), never inside a name. When it
+// can't be shown whole — one line too short, or a piece between separators wider than the whole width — it is cut
+// with "…", and hovering it shows the full path in a tooltip. A path that fits gets no tooltip.
+export component PathText {
+    in property <string> text;
+    // The widest piece between separators (core/src/text.rs, `longest_piece`); needed only with `wrap`.
+    in property <string> longest;
+    in property <bool> wrap;
+    in property <color> color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+    in property <length> font-size: Theme.font-size;
+    in property <int> font-weight: 400;
+    in property <TextVerticalAlignment> vertical-alignment: center;
+
+    property <bool> pieces-fit: piece.preferred-width <= root.width;
+    property <bool> multi: root.wrap && root.pieces-fit;
+    out property <bool> cut: root.multi ? false : whole.preferred-width > root.width;
+
+    min-width: 0;
+    preferred-width: whole.preferred-width;
+    min-height: shown.preferred-height;
+    preferred-height: shown.preferred-height;
+
+    // x and y set: the texts don't size the component, its own min and preferred sizes above do.
+    shown := Text {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        text: root.text;
+        color: root.color;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        wrap: root.multi ? word-wrap : no-wrap;
+        overflow: elide;
+        vertical-alignment: root.vertical-alignment;
+    }
+
+    whole := Text {
+        x: 0;
+        y: 0;
+        visible: false;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+    }
+
+    piece := Text {
+        x: 0;
+        y: 0;
+        visible: false;
+        text: root.longest;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+    }
+
+    // Only a cut path listens to the mouse, so a path that fits doesn't get in the way of its row.
+    touch := TouchArea {
+        enabled: root.cut;
+        changed has-hover => {
+            if !self.has-hover {
+                Tooltip.shown = false;
+            }
+        }
+    }
+
+    Timer {
+        interval: 500ms;
+        running: touch.has-hover && root.cut && !Tooltip.shown;
+        triggered => {
+            Tooltip.text = root.text;
+            Tooltip.x = touch.absolute-position.x + touch.mouse-x;
+            Tooltip.y = touch.absolute-position.y + touch.mouse-y;
+            Tooltip.shown = true;
+        }
+    }
+}

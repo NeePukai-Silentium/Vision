@@ -1,0 +1,123 @@
+import { Theme, Motion } from "../core/ui/theme.slint";
+import { Icons } from "../core/ui/icons.slint";
+import { Card } from "../core/ui/components/page.slint";
+import { StartPage, DropZone, RecentRow } from "../core/ui/components/start.slint";
+import { SectionTitle } from "../core/ui/components/page.slint";
+import { Button, ButtonKind } from "../core/ui/components/button.slint";
+import { ProgressBar } from "../core/ui/components/progress-bar.slint";
+
+// A video opened lately: its frame, where it was left (0..1), how long it is.
+export struct RecentVideo {
+    name: string,
+    folder: string,
+    duration: string,
+    date: string,
+    // 0..1 of the length watched; −1: never left in the middle.
+    progress: float,
+    thumb: image,
+    has-thumb: bool,
+}
+
+// The start, as Arca's: a place to drop a video, then the videos opened lately. The round «open» button is the
+// window's, in the bottom right corner.
+export component StartScreen {
+    in property <bool> active;
+    in property <bool> drop-hover;
+
+    // FFmpeg is nowhere: the folders it was looked for in, one per line.
+    in property <string> tools-missing;
+    in property <float> tools-progress: -1;
+    callback fetch-tools();
+    in property <[RecentVideo]> recent;
+    callback open-recent(int);
+
+    StartPage {
+        active: root.active;
+        width: root.width;
+        height: root.height;
+
+        DropZone {
+            hover: root.drop-hover;
+            icon: root.tools-missing != "" ? Icons.triangle-alert : Icons.play;
+            telling: root.drop-hover || root.tools-missing != "";
+            text: root.tools-missing != "" ? "Не найден FFmpeg — без него видео не открыть"
+
+                : root.drop-hover ? "Смотреть" : "Перетащите видео сюда";
+        }
+
+        if root.tools-missing != "": HorizontalLayout {
+            alignment: center;
+            if root.tools-progress < 0: Button {
+                kind: ButtonKind.primary;
+                text: "Скачать FFmpeg";
+                clicked => { root.fetch-tools(); }
+            }
+            if root.tools-progress >= 0: VerticalLayout {
+                alignment: center;
+                width: Theme.control-height * 8;
+                height: Theme.control-height;
+                ProgressBar { progress: root.tools-progress; }
+            }
+        }
+        if root.tools-missing != "": Text {
+            text: "Это бесплатный набор программ для видео, около 70 МБ, один на все приложения Silentium. Можно положить папку ffmpeg и самостоятельно, сюда:\n" + root.tools-missing;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+        }
+
+        if root.recent.length > 0: Card {
+            height: recent-list.preferred-height;
+            recent-list := VerticalLayout {
+                padding: Theme.unit;
+                for item[index] in root.recent: row := RecentRow {
+                    row-height: Theme.control-height * 2.25;
+                    lead-width: Theme.control-height * 2.9;
+                    name: item.name;
+                    path: item.folder;
+                    detail: item.duration;
+                    date: item.date;
+                    clicked => { root.open-recent(index); }
+
+                    // `parent` here is the whole row, not the leading box this lands in.
+                    Rectangle {
+                        x: 0;
+                        y: (row.row-height - self.height) / 2;
+                        width: row.lead-width;
+                        height: self.width * 9 / 16;
+                        border-radius: Theme.radius-small;
+                        clip: true;
+                        background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active : Theme.color.surface-active);
+                        if item.has-thumb: Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: item.thumb;
+                            image-fit: cover;
+                        }
+                        if !item.has-thumb: Image {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: Theme.icon-size;
+                            height: self.width;
+                            source: Icons.play;
+                            colorize: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+                        }
+                        // Where it was left: a line along the bottom of the frame.
+                        if item.progress >= 0: Rectangle {
+                            x: 0;
+                            y: parent.height - self.height;
+                            width: parent.width;
+                            height: Theme.unit;
+                            background: #00000066;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * clamp(item.progress, 0, 1);
+                                background: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

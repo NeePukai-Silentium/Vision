@@ -1,0 +1,144 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Icon } from "icon.slint";
+import { Card } from "page.slint";
+import { ScrollArea } from "scroll-area.slint";
+import { ButtonKeys } from "button.slint";
+import { MenuRow } from "menu-item.slint";
+
+// Looks like a button with the current value. The list itself is a PopupMenu shown by the window:
+// `clicked` passes where it should appear (window coordinates, under or above the dropdown).
+export component Dropdown {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> value;
+    in property <bool> open;
+    // The list opens above the dropdown (for toolbars at the bottom of the window).
+    in property <bool> opens-up;
+    // A visible frame all the time: for dropdowns on a panel of the same color.
+    in property <bool> outlined;
+    callback clicked(x: length, y: length, width: length, up: bool);
+
+    height: Theme.control-height;
+
+    // A "pill": fully rounded; the frame shows while the list is open (or always when `outlined`).
+    Rectangle {
+        border-radius: self.height / 2;
+        background: touch.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+        border-width: Theme.hairline;
+        border-color: root.open ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y)
+            : root.outlined ? (touch.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted).with-alpha(0.45))
+            : transparent;
+        animate background, border-color { duration: Theme.anim; easing: Motion.easing; }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.unit * 4;
+        padding-right: Theme.unit * 3;
+        spacing: Theme.unit * 2;
+        if root.icon.width > 0: Icon {
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+            colorize: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+        }
+        if root.label != "": Text {
+            text: root.label;
+            color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+        }
+        Text {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            text: root.value;
+            overflow: elide;
+            color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+        }
+
+        Icon {
+            y: (parent.height - self.height) / 2;
+            source: Icons.chevron-down;
+            colorize: root.open ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked(root.absolute-position.x, root.opens-up ? root.absolute-position.y - Theme.unit : root.absolute-position.y + root.height + Theme.unit, root.width, root.opens-up);
+        }
+    }
+}
+
+// A dropdown with its own list: the choices are strings, the picked one is checked. For forms and panels;
+// window-height keeps the list inside the window (it opens upwards near the bottom).
+export component ChoiceDropdown {
+    in property <[string]> choices;
+    in property <string> value;
+    in property <image> icon;
+    in property <string> extra-action;
+    in property <length> window-height;
+    callback picked(string);
+    callback extra-clicked;
+    property <length> menu-height: min(Theme.control-height * 8,
+        (root.choices.length + (root.extra-action != "" ? 1 : 0)) * Theme.control-height + Theme.unit * 2);
+
+    height: Theme.control-height;
+    min-width: Theme.control-height * 3;
+
+    function open-list() {
+        if popup.is-open { popup.close(); } else { popup.show(); }
+    }
+
+    Dropdown {
+        width: root.width;
+        icon: root.icon;
+        value: root.value;
+        open: popup.is-open;
+        outlined: true;
+        clicked(x, y, width, up) => { root.open-list(); }
+    }
+
+    ButtonKeys { activated => { root.open-list(); } }
+
+    popup := PopupWindow {
+        x: 0px;
+        y: root.absolute-position.y + root.height + root.menu-height + Theme.unit > root.window-height
+            ? max(-root.absolute-position.y, -root.menu-height - Theme.unit) : root.height + Theme.unit;
+        width: root.width;
+        height: root.menu-height;
+        close-policy: close-on-click-outside;
+
+        Card {
+            width: parent.width;
+            height: parent.height;
+            ScrollArea {
+                width: parent.width;
+                height: parent.height;
+                reserve-gutter: false;
+                content-height: choices.preferred-height;
+                choices := VerticalLayout {
+                    padding: Theme.unit;
+                    for choice in root.choices: MenuRow {
+                        text: choice;
+                        check-space: true;
+                        checked: choice == root.value;
+                        clicked => {
+                            root.picked(choice);
+                            popup.close();
+                        }
+                    }
+                    if root.extra-action != "": MenuRow {
+                        text: root.extra-action;
+                        clicked => {
+                            popup.close();
+                            root.extra-clicked();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

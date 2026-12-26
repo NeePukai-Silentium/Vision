@@ -1,0 +1,122 @@
+import { Theme, Motion } from "theme.slint";
+import { Icons } from "icons.slint";
+import { TitleBar } from "title-bar.slint";
+import { IconButton } from "components/icon-button.slint";
+
+// The settings gear of every app's title bar. It turns when the pointer comes onto it (`gear_*` of styles.ini); a turn
+// that has started plays to the end, coming onto it again meanwhile adds nothing.
+export component GearButton {
+    in property <bool> active;
+    callback clicked;
+
+    width: button.width;
+    height: button.height;
+
+    property <float> target;
+    property <float> shown: root.target;
+    animate shown { duration: Theme.gear-ms; easing: Motion.gear-easing; }
+    property <bool> hovered: button.has-hover;
+    changed hovered => {
+        if root.hovered && root.shown == root.target {
+            root.target += Theme.gear-turn;
+        }
+    }
+
+    button := IconButton {
+        icon: Icons.settings-turned(root.shown * 1deg);
+        active: root.active;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Over the app's name in the title bar: a click goes home, a drag moves the window as the empty part does.
+export component HomeArea inherits WindowMoveArea {
+    callback clicked;
+    callback double-clicked;
+    accessible-role: button;
+    accessible-label: "На главную";
+    accessible-action-default => { root.clicked(); }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        double-clicked => { root.double-clicked(); }
+    }
+}
+
+// The title bar every app starts with: the settings gear and the app's name on the left, the app's own controls
+// after them (children, left to right), the window buttons on the right at the same place in every app.
+// The empty part moves the window; however narrow the window, the window buttons stay.
+export component AppHeader {
+    in property <string> title;
+    // A long title (a file name) is cut at this width, so the app's own controls keep their room.
+    in property <length> title-limit: Theme.control-height * 14;
+    in property <bool> maximized;
+    // Vision's player has no «maximize» (full screen is in its controls).
+    in property <bool> maximizable: true;
+    // Apps or windows without settings (the photo editor) leave the gear out.
+    in property <bool> gear: true;
+    // The settings page is open: the gear is shown pressed.
+    in property <bool> settings-open;
+    // Somewhere to go back to: the arrow stands right before the name.
+    in property <bool> back;
+    callback back-clicked;
+    // A click on the name leads to the app's first page. Off where there is nowhere to go (the photo editor).
+    in property <bool> has-home: root.gear;
+    callback home-clicked;
+    callback settings-clicked;
+    callback empty-pressed;
+    callback minimize;
+    callback toggle-maximize;
+    callback close;
+    // Room left for the app's own controls, the gear and the name taken out.
+    out property <length> content-width: max(0px, bar.content-width - brand.preferred-width - Theme.unit * 2);
+
+    height: Theme.header-height;
+
+    bar := TitleBar {
+        width: root.width;
+        height: root.height;
+        maximized: root.maximized;
+        maximizable: root.maximizable;
+        empty-pressed => { root.empty-pressed(); }
+        minimize => { root.minimize(); }
+        toggle-maximize => { root.toggle-maximize(); }
+        close => { root.close(); }
+
+        brand := HorizontalLayout {
+            // The app's own controls follow the name at once.
+            horizontal-stretch: 0;
+            padding-left: Theme.unit * 4;
+            spacing: Theme.unit * 2;
+            if root.gear: VerticalLayout {
+                alignment: center;
+                GearButton {
+                    active: root.settings-open;
+                    clicked => { root.settings-clicked(); }
+                }
+            }
+            if root.back: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.arrow-left;
+                    clicked => { root.back-clicked(); }
+                }
+            }
+            if root.title != "": Text {
+                max-width: root.title-limit;
+                text: root.title;
+                color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+                font-size: Theme.title-font-size;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+                if root.has-home: HomeArea {
+                    clicked => { root.home-clicked(); }
+                    double-clicked => { if root.maximizable { root.toggle-maximize(); } }
+                }
+            }
+        }
+
+        @children
+    }
+}

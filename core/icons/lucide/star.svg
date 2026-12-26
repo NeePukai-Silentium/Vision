@@ -1,0 +1,4 @@
+<!-- Star in the style of lucide-static (ISC): stroke 2, round joins. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <polygon points="12.00,2.80 14.59,9.24 21.51,9.71 16.18,14.16 17.88,20.89 12.00,17.20 6.12,20.89 7.82,14.16 2.49,9.71 9.41,9.24 " />
+</svg>

@@ -1,0 +1,36 @@
+import { Theme, Motion } from "../theme.slint";
+
+export component ProgressBar {
+    // 0..1
+    in property <float> progress;
+    in property <bool> indeterminate;
+    in property <float> phase;
+
+    height: Theme.unit * 1.5;
+
+    Rectangle {
+        border-radius: self.height / 2;
+        background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active : Theme.color.surface-active);
+    }
+
+    if !root.indeterminate: Rectangle {
+        x: 0;
+        property <length> animated-width: parent.width * clamp(root.progress, 0, 1);
+        width: Motion.position(self.animated-width, 0px);
+        border-radius: self.height / 2;
+        background: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+        animate animated-width { duration: Theme.anim; easing: Motion.easing; }
+    }
+
+    if root.indeterminate: Rectangle {
+        border-radius: self.height / 2;
+        property <color> accent: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+        property <color> low: Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active;
+        property <angle> cycle: root.phase * 360deg;
+        background: @linear-gradient(90deg,
+            accent.mix(low, (cos(cycle) + 1) * 0.36 + 0.18) 0%,
+            accent.mix(low, (cos(cycle - 100deg) + 1) * 0.36 + 0.18) 34%,
+            accent.mix(low, (cos(cycle - 200deg) + 1) * 0.36 + 0.18) 67%,
+            accent.mix(low, (cos(cycle - 300deg) + 1) * 0.36 + 0.18) 100%);
+    }
+}

@@ -1,0 +1,1069 @@
+import { Theme, Motion } from "../core/ui/theme.slint";
+import { Icons } from "../core/ui/icons.slint";
+import { Icon } from "../core/ui/components/icon.slint";
+import { ScrollArea } from "../core/ui/components/scroll-area.slint";
+import { StepRow } from "../core/ui/components/step-row.slint";
+import { InlineName } from "../core/ui/components/inline-name.slint";
+import { Tooltip } from "../core/ui/components/tooltip.slint";
+import { OnVideo, VideoPlate, VideoButton, VideoGear, VideoPill, VideoSegments, VideoField, VideoSlider, VolumeControl, TimeText } from "controls.slint";
+
+// A piece of the edit on the track. `x` and `width` are parts of the whole track; the row stays the same piece while
+// the pieces move, so the change is seen.
+export struct ClipView {
+    x: float,
+    width: float,
+    // Its place among the pieces, from the left.
+    index: int,
+    label: string,
+    // Its frames side by side, the last one at the end.
+    picture: image,
+    has-picture: bool,
+    // How loud it is along the piece.
+    wave: image,
+    has-wave: bool,
+    // Removed: it closes up and goes away.
+    gone: bool,
+}
+
+// A video of the folder in the list at the right edge.
+export struct FolderItem {
+    name: string,
+    duration: string,
+    // 0..1 watched; −1: not left in the middle.
+    progress: float,
+}
+
+// A filter of the edit: the frame on screen with it.
+export struct FilterView {
+    name: string,
+    picture: image,
+}
+
+// The player's header in the top left corner: the settings, the app (back to the start page), and the open file. In the
+// edit its name can be typed over: the new file will have it.
+export component PlayerHeader {
+    in property <string> file-name;
+    // The name being typed, without an extension.
+    in property <string> stem;
+    // There is a new file to name.
+    in property <bool> nameable;
+    // The edit is in no file.
+    in property <bool> unsaved;
+    in property <length> room;
+    in-out property <bool> renaming;
+    callback settings();
+    callback home();
+    callback name();
+    callback named(string);
+
+    width: row.preferred-width;
+    height: Theme.control-height;
+    TouchArea { }
+
+    row := HorizontalLayout {
+        spacing: Theme.unit;
+        gear := VideoGear { clicked => { root.settings(); } }
+        Rectangle {
+            width: brand.preferred-width;
+            brand := Text {
+                text: "Vision";
+                font-weight: 700;
+                color: home-touch.has-hover ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : OnVideo.ink;
+                vertical-alignment: center;
+                animate color { duration: Theme.anim; easing: Motion.easing; }
+            }
+            home-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.home(); }
+            }
+        }
+        arrow := Icon {
+            y: (parent.height - self.height) / 2;
+            width: Theme.icon-size * 0.85;
+            source: Icons.chevron-right;
+            colorize: OnVideo.muted;
+        }
+        title := InlineName {
+            text: root.file-name;
+            initial: root.stem;
+            editing: root.renaming;
+            ink: OnVideo.ink;
+            font-weight: 600;
+            widest: max(Theme.control-height, root.room - gear.width - brand.preferred-width - arrow.width - slot.width - Theme.unit * 4);
+            accepted(text) => { root.named(text); }
+            cancelled => { root.renaming = false; }
+        }
+        // As on a tab of Scriptora, the dot of what isn't saved and the button share one place.
+        slot := Rectangle {
+            width: root.nameable || root.unsaved ? Theme.control-height * 0.75 : 0px;
+            property <bool> dot-shown: root.unsaved && !root.renaming && !(root.nameable && (over.has-hover || pencil.has-hover));
+            if slot.dot-shown: Rectangle {
+                width: Theme.unit * 2;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+            }
+            pencil := VideoButton {
+                size: Theme.control-height * 0.75;
+                icon-size: Theme.icon-size * 0.75;
+                icon: root.renaming ? Icons.x : Icons.pencil;
+                visible: root.nameable;
+                opacity: slot.dot-shown ? 0 : 1;
+                label: root.renaming ? "Отменить (Esc)" : "Переименовать (F2)";
+                clicked => {
+                    if root.renaming { root.renaming = false; } else { root.name(); }
+                }
+            }
+        }
+    }
+    // The mouse over the name: the dot gives way to the pencil.
+    over := TouchArea {
+        x: title.x;
+        width: title.width;
+        enabled: root.nameable && !root.renaming;
+        double-clicked => { root.name(); }
+    }
+}
+
+// The list of the folder is behind the right edge: one tall dot, which grows along the list when it comes out.
+export component EdgeTab inherits Rectangle {
+    in property <bool> open;
+    width: Theme.unit * 1.75;
+    border-radius: self.width / 2;
+    background: root.open ? OnVideo.ink : OnVideo.muted;
+    drop-shadow-blur: Theme.unit * 2;
+    drop-shadow-color: #00000066;
+    animate background { duration: Theme.anim; easing: Motion.easing; }
+}
+
+// The other videos of the folder: its name, the list with the open one marked, then the previous and the next, the next
+// one by itself, and how many there are.
+export component FolderPanel inherits VideoPlate {
+    in property <string> folder-name;
+    in property <string> folder-path;
+    in property <string> count-text;
+    in property <[FolderItem]> items;
+    in property <int> current: -1;
+    in property <bool> autoplay;
+    callback picked(int);
+    callback neighbor(int);
+    callback toggle-autoplay();
+
+    property <length> row-height: Theme.control-height * 1.4;
+    property <length> pad: Theme.unit * 2;
+    out property <length> wanted-height: root.row-height * root.items.length + Theme.control-height * 2 + root.pad * 4;
+
+    // The open video in view.
+    public function show-current() {
+        list.scroll-y = -clamp(root.current * root.row-height - list.height / 2 + root.row-height / 2, 0, max(0px, list.content-height - list.height));
+    }
+    changed current => { root.show-current(); }
+
+    // ---- The folder ----
+    Icon {
+        x: root.pad * 2;
+        y: root.pad + (Theme.control-height - self.height) / 2;
+        source: Icons.folder;
+        colorize: OnVideo.muted;
+    }
+    title := Text {
+        x: root.pad * 2 + Theme.icon-size + Theme.unit * 2;
+        y: root.pad;
+        width: root.width - self.x - root.pad * 2;
+        height: Theme.control-height;
+        text: root.folder-name;
+        overflow: elide;
+        vertical-alignment: center;
+        font-weight: 600;
+        color: OnVideo.ink;
+    }
+    TouchArea {
+        y: root.pad;
+        height: Theme.control-height;
+        changed has-hover => {
+            if self.has-hover {
+                Tooltip.text = root.folder-path;
+                Tooltip.x = title.absolute-position.x + title.width / 2;
+                Tooltip.y = title.absolute-position.y + title.height / 2;
+            }
+            Tooltip.shown = self.has-hover;
+        }
+    }
+
+    // ---- The videos ----
+    list := ScrollArea {
+        x: root.pad;
+        y: root.pad * 1.5 + Theme.control-height;
+        width: root.width - root.pad * 2;
+        height: root.height - self.y - footer.height - root.pad * 1.5;
+        reserve-gutter: false;
+        content-height: root.items.length * root.row-height;
+        for item[index] in root.items: entry := Rectangle {
+            x: 0;
+            y: index * root.row-height;
+            // `parent` is the whole list with the place of its bar: the rows take what is seen.
+            width: list.visible-width;
+            height: root.row-height;
+            property <bool> current: index == root.current;
+            border-radius: Theme.radius-small;
+            background: self.current ? OnVideo.pressed : row.has-hover ? OnVideo.hover : transparent;
+            animate background { duration: Theme.anim; easing: Motion.easing; }
+            if entry.current: Icon {
+                x: Theme.unit * 2;
+                y: (parent.height - self.height) / 2;
+                width: Theme.icon-size * 0.8;
+                source: Icons.play;
+                colorize: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+            }
+            Text {
+                x: Theme.unit * 2 + (parent.current ? Theme.icon-size * 0.8 + Theme.unit * 1.5 : 0px);
+                width: length-text.x - Theme.unit * 2 - self.x;
+                text: item.name;
+                overflow: elide;
+                vertical-alignment: center;
+                font-weight: parent.current ? 600 : 400;
+                color: OnVideo.ink;
+            }
+            length-text := Text {
+                x: parent.width - self.width - Theme.unit * 2;
+                text: item.duration;
+                vertical-alignment: center;
+                color: OnVideo.muted;
+            }
+            // Watched up to here.
+            if item.progress >= 0: Rectangle {
+                x: Theme.unit * 2;
+                y: parent.height - self.height - Theme.unit * 0.75;
+                width: parent.width - Theme.unit * 4;
+                height: Theme.hairline * 2;
+                border-radius: self.height / 2;
+                background: OnVideo.hover;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(item.progress, 0, 1);
+                    border-radius: self.height / 2;
+                    background: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+                }
+            }
+            row := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.picked(index); }
+            }
+        }
+    }
+
+    // ---- How many, and where next ----
+    footer := Rectangle {
+        x: root.pad;
+        y: root.height - self.height - root.pad;
+        width: root.width - root.pad * 2;
+        height: Theme.control-height;
+        previous := VideoButton {
+            x: 0px;
+            icon: Icons.chevron-left;
+            enabled: root.current > 0;
+            label: "Предыдущее видео (PgUp)";
+            clicked => { root.neighbor(-1); }
+        }
+        next := VideoButton {
+            x: previous.x + previous.width + Theme.unit;
+            icon: Icons.chevron-right;
+            enabled: root.current < root.items.length - 1;
+            label: "Следующее видео (PgDn)";
+            clicked => { root.neighbor(1); }
+        }
+        autoplay-button := VideoButton {
+            x: next.x + next.width + Theme.unit;
+            icon: Icons.autoplay;
+            active: root.autoplay;
+            label: root.autoplay ? "Автовоспроизведение включено" : "Автовоспроизведение выключено";
+            clicked => { root.toggle-autoplay(); }
+        }
+        Text {
+            x: autoplay-button.x + autoplay-button.width + root.pad;
+            width: parent.width - self.x - root.pad;
+            text: root.count-text;
+            overflow: elide;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            color: OnVideo.muted;
+        }
+    }
+}
+
+// A page of the edit: it comes up softly in the place of the one before.
+component EditPage inherits Rectangle {
+    property <float> out;
+    opacity: root.out;
+    animate out { duration: Theme.anim; easing: Motion.easing; }
+    init => { root.out = 1; }
+}
+
+// One color slider: its name, the line with its zero in the middle, the value. A double click puts it back.
+component LookSlider {
+    in property <string> name;
+    in property <float> value;
+    in property <float> minimum: -1;
+    in property <float> reset-value: 0;
+    in property <length> name-width: Theme.control-height * 3.1;
+    in property <bool> enabled: true;
+    callback slid(float, bool);
+    height: Theme.control-height * 0.8;
+    opacity: root.enabled ? 1 : 0.4;
+    Text {
+        x: 0;
+        width: root.name-width;
+        text: root.name;
+        overflow: elide;
+        vertical-alignment: center;
+        font-size: Theme.font-size * 0.93;
+        color: OnVideo.ink;
+    }
+    if root.enabled: VideoSlider {
+        x: root.name-width + Theme.unit;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - self.x - Theme.control-height * 1.2;
+        minimum: root.minimum;
+        maximum: 1;
+        origin: 0;
+        controlled: true;
+        resettable: true;
+        reset-value: root.reset-value;
+        knob-shown: true;
+        value: root.value;
+        changed(value) => { root.slid(value, false); }
+        released(value) => { root.slid(value, true); }
+    }
+    Text {
+        x: parent.width - self.width;
+        width: Theme.control-height * 1.1;
+        text: round(root.value * 100);
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        font-size: Theme.font-size * 0.93;
+        color: root.value != root.reset-value ? OnVideo.ink : OnVideo.muted;
+    }
+}
+
+// The filters on one line, each on the frame on screen, and how strong the chosen one is.
+component FiltersPage inherits EditPage {
+    in property <[FilterView]> filters;
+    in property <int> filter;
+    in property <float> strength: 1;
+    callback filter-picked(int);
+    callback strength-slid(float, bool);
+
+    property <length> tile-width: Theme.control-height * 3.5;
+    property <length> tile-height: self.tile-width * 9 / 16;
+    property <length> name-height: Theme.font-size * 1.35;
+    property <length> pitch: self.tile-width + Theme.unit * 1.5;
+
+    row := StepRow {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.tile-height + root.name-height;
+        content-width: root.filters.length * root.pitch - Theme.unit * 1.5;
+        step: root.pitch * 2;
+        ink: OnVideo.ink;
+        for item[index] in root.filters: tile := Rectangle {
+            property <bool> chosen: index == root.filter;
+            x: index * root.pitch;
+            y: 0px;
+            width: root.tile-width;
+            height: root.tile-height + root.name-height;
+            Rectangle {
+                y: 0;
+                height: root.tile-height;
+                border-radius: Theme.radius-small;
+                clip: true;
+                background: OnVideo.hover;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: item.picture;
+                    image-fit: cover;
+                }
+            }
+            Rectangle {
+                y: 0;
+                height: root.tile-height;
+                border-radius: Theme.radius-small;
+                border-width: tile.chosen ? Theme.hairline * 2 : Theme.hairline;
+                border-color: tile.chosen ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : tile-touch.has-hover ? OnVideo.ink : transparent;
+            }
+            Text {
+                y: root.tile-height;
+                width: parent.width;
+                height: root.name-height;
+                text: item.name;
+                overflow: elide;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-size: Theme.font-size * 0.86;
+                font-weight: tile.chosen ? 600 : 400;
+                color: tile.chosen ? OnVideo.ink : OnVideo.muted;
+            }
+            tile-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.filter-picked(index); }
+            }
+        }
+    }
+    LookSlider {
+        x: 0;
+        y: root.height - self.height;
+        width: min(root.width, Theme.control-height * 14);
+        name: "Сила";
+        name-width: Theme.control-height * 1.5;
+        minimum: 0;
+        reset-value: 1;
+        enabled: root.filter > 0;
+        value: root.strength;
+        slid(value, done) => { root.strength-slid(value, done); }
+    }
+    init => { row.reveal(root.filter * root.pitch - root.pitch, root.pitch * 3); }
+}
+
+// How the file is pressed: by the quality or to an exact size, the format, the frame, the sound, and what comes out.
+component CompressPage inherits EditPage {
+    // 0 — not pressed, 1 — by the quality, 2 — to an exact size.
+    in property <int> mode;
+    in property <string> result-size;
+    in property <string> result-change;
+    in property <bool> smaller;
+    in property <string> before-text;
+    in property <string> note;
+    in property <bool> note-bad;
+    in-out property <float> quality: 60;
+    in-out property <string> target-mb;
+    in property <int> codec;
+    in property <string> frame-text;
+    in property <bool> custom-frame;
+    in-out property <string> out-width;
+    in-out property <string> out-height;
+    in property <bool> keep-ratio: true;
+    in property <bool> has-audio;
+    in property <bool> keep-audio;
+    callback mode-picked(int);
+    callback quality-changed(float, bool);
+    callback target-typed(string);
+    callback codec-picked(int);
+    // The left edge of the button, for the place of the list.
+    callback frame-clicked(length);
+    callback size-typed(bool, string);
+    callback ratio-toggled();
+    callback audio-toggled();
+
+    property <length> gap: Theme.unit * 2;
+    property <length> line: Theme.control-height;
+    property <bool> on: root.mode != 0;
+
+    // ---- By what ----
+    mode-switch := VideoSegments {
+        x: 0;
+        y: 0;
+        items: [{ text: "Выкл" }, { text: "Качество" }, { text: "Размер" }];
+        segment-width: Theme.control-height * 2.4;
+        selected: root.mode;
+        picked(index) => { root.mode-picked(index); }
+    }
+    amount := Rectangle {
+        x: mode-switch.width + root.gap * 1.5;
+        y: 0;
+        width: min(root.width - self.x, Theme.control-height * 12);
+        height: root.line;
+        if root.mode == 1: VideoSlider {
+            x: 0;
+            y: (parent.height - self.height) / 2;
+            width: parent.width - Theme.control-height * 1.2;
+            minimum: 1;
+            maximum: 100;
+            knob-shown: true;
+            value <=> root.quality;
+            changed(value) => { root.quality-changed(value, false); }
+            released(value) => { root.quality-changed(value, true); }
+        }
+        if root.mode == 1: Text {
+            x: parent.width - self.width - Theme.unit;
+            text: round(root.quality);
+            vertical-alignment: center;
+            font-weight: 600;
+            color: OnVideo.ink;
+        }
+        if root.mode == 2: VideoField {
+            x: 0;
+            width: Theme.control-height * 3;
+            text <=> root.target-mb;
+            suffix: "МБ";
+            accepted(text) => { root.target-typed(text); }
+        }
+    }
+
+    // ---- The format, the frame, the sound ----
+    HorizontalLayout {
+        x: 0;
+        y: root.line + root.gap;
+        width: self.preferred-width;
+        height: root.line;
+        spacing: root.gap;
+        opacity: root.on ? 1 : 0.4;
+        if root.width > Theme.control-height * 17 || !root.custom-frame: VideoSegments {
+            segment-width: Theme.control-height * 1.65;
+            items: [
+                { text: "H.264", tip: "MP4 · открывается везде" },
+                { text: "H.265", tip: "MP4 · меньше, нужен новый плеер" },
+                { text: "VP9", tip: "WebM · для сайтов" },
+                { text: "AV1", tip: "MP4 · самый маленький, медленно" },
+            ];
+            selected: root.codec;
+            picked(index) => { root.codec-picked(index); }
+        }
+        VideoPill {
+            backed: false;
+            opens: true;
+            text: root.frame-text;
+            label: "Размер кадра";
+            clicked => { root.frame-clicked(self.absolute-position.x); }
+        }
+        if root.custom-frame: VideoField {
+            width: Theme.control-height * 1.9;
+            text <=> root.out-width;
+            accepted(text) => { root.size-typed(true, text); }
+        }
+        if root.custom-frame: VideoButton {
+            icon: root.keep-ratio ? Icons.link : Icons.unlink;
+            active: root.keep-ratio;
+            label: "Сохранять пропорции";
+            clicked => { root.ratio-toggled(); }
+        }
+        if root.custom-frame: VideoField {
+            width: Theme.control-height * 1.9;
+            text <=> root.out-height;
+            accepted(text) => { root.size-typed(false, text); }
+        }
+        VideoButton {
+            icon: root.keep-audio && root.has-audio ? Icons.volume-2 : Icons.volume-x;
+            enabled: root.has-audio;
+            label: !root.has-audio ? "В видео нет звука" : root.keep-audio ? "Со звуком" : "Без звука";
+            clicked => { root.audio-toggled(); }
+        }
+    }
+    // Nothing to set while it is off.
+    if !root.on: TouchArea {
+        y: root.line + root.gap;
+        height: root.line;
+    }
+
+    // ---- What comes out ----
+    size-text := Text {
+        x: 0;
+        y: root.height - self.height;
+        height: root.line;
+        text: root.result-size;
+        font-size: root.on ? Theme.title-font-size : Theme.font-size;
+        font-weight: root.on ? 700 : 400;
+        vertical-alignment: center;
+        color: root.on ? OnVideo.ink : OnVideo.muted;
+    }
+    change := Rectangle {
+        x: size-text.x + size-text.width + root.gap * 1.5;
+        y: size-text.y + (root.line - self.height) / 2;
+        width: root.result-change == "" ? 0px : change-text.preferred-width + Theme.unit * 4;
+        height: Theme.control-height * 0.75;
+        border-radius: self.height / 2;
+        background: root.smaller ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : Theme.danger;
+        visible: root.result-change != "";
+        change-text := Text {
+            text: root.result-change;
+            font-weight: 700;
+            color: root.smaller ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y) : OnVideo.ink;
+        }
+    }
+    was := Text {
+        x: change.x + change.width + root.gap * 1.5;
+        y: size-text.y;
+        height: root.line;
+        width: min(self.preferred-width, max(0px, root.width - self.x));
+        text: root.before-text;
+        overflow: elide;
+        vertical-alignment: center;
+        color: OnVideo.muted;
+    }
+    Text {
+        x: was.x + was.width + root.gap * 2;
+        y: size-text.y;
+        width: max(0px, root.width - self.x);
+        height: root.line;
+        text: root.note;
+        overflow: elide;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        color: root.note-bad ? #ff9db4 : OnVideo.muted;
+    }
+}
+
+// The pieces on one track, their sound right under their frames. A piece is dragged to its place; the line over the
+// track is dragged to a moment.
+component CutPage inherits EditPage {
+    in property <[ClipView]> clips;
+    in property <int> selected;
+    in property <int> count;
+    in property <float> playhead;
+    in property <bool> still;
+    in property <bool> locked;
+    in property <length> frames-height;
+    in property <length> wave-height;
+    in property <length> strip-height;
+    callback picked(int, float);
+    callback dragged-to(int, float);
+    callback dropped(int);
+    callback seek(float, bool);
+
+    property <int> drag-row: -1;
+    property <length> drag-offset;
+
+    strip := TouchArea {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.strip-height;
+        mouse-cursor: pointer;
+        property <float> at: clamp(self.mouse-x / max(1px, self.width), 0, 1);
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down { root.seek(self.at, false); }
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.up { root.seek(self.at, true); }
+        }
+        moved => {
+            if self.pressed { root.seek(self.at, false); }
+        }
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: strip.has-hover || strip.pressed ? Theme.unit : Theme.hairline * 2;
+            animate height { duration: Theme.anim; easing: Motion.easing; }
+            border-radius: self.height / 2;
+            background: OnVideo.track;
+        }
+    }
+
+    track := Rectangle {
+        x: 0;
+        y: root.strip-height;
+        width: root.width;
+        height: root.frames-height + root.wave-height;
+        border-radius: Theme.radius-small;
+        background: OnVideo.hover;
+        opacity: root.locked ? 0.4 : 1;
+
+        for clip[row] in root.clips: piece := Rectangle {
+            property <float> shown-x: clip.x;
+            property <float> shown-width: clip.width;
+            animate shown-x, shown-width { duration: root.still ? 0ms : Theme.anim * 1.2; easing: Motion.easing; }
+            property <bool> dragging: root.drag-row == row;
+            property <length> offset: self.dragging ? root.drag-offset : 0px;
+            animate offset { duration: root.drag-row == row ? 0ms : Theme.anim * 1.2; easing: Motion.easing; }
+            property <bool> chosen: clip.index == root.selected && !clip.gone;
+
+            z: self.dragging ? 1 : 0;
+            x: self.shown-x * track.width + self.offset + Theme.hairline;
+            width: max(0px, self.shown-width * track.width - Theme.hairline * 2);
+            visible: self.width > 0px;
+            clip: true;
+            border-radius: Theme.radius-small;
+            background: self.dragging ? #3c4058f2 : self.chosen ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y).with-alpha(0.32) : OnVideo.hover;
+            opacity: clip.gone ? 0.5 : 1;
+
+            // Its frames, held by the end while the piece slides.
+            if clip.has-picture: Image {
+                width: clip.width * track.width - Theme.hairline * 2;
+                height: root.frames-height;
+                x: parent.width - self.width;
+                y: 0px;
+                source: clip.picture;
+                image-fit: fill;
+            }
+            // How loud it is: a strip of its own, one piece with the frames.
+            if root.wave-height > 0: Rectangle {
+                y: root.frames-height;
+                height: root.wave-height;
+                background: #00000059;
+                if clip.has-wave: Image {
+                    width: clip.width * track.width - Theme.hairline * 2;
+                    height: parent.height;
+                    x: parent.width - self.width;
+                    source: clip.wave;
+                    image-fit: fill;
+                }
+            }
+            if piece.width > label.preferred-width + Theme.unit * 5: Rectangle {
+                x: Theme.unit;
+                y: Theme.unit;
+                width: label.preferred-width + Theme.unit * 3;
+                height: label.preferred-height + Theme.unit;
+                border-radius: Theme.radius-small;
+                background: OnVideo.plate;
+            }
+            label := Text {
+                x: Theme.unit * 2.5;
+                y: Theme.unit * 1.5;
+                visible: parent.width > self.preferred-width + Theme.unit * 5;
+                text: clip.label;
+                font-size: Theme.font-size * 0.86;
+                font-weight: 600;
+                color: OnVideo.ink;
+            }
+            Rectangle {
+                border-radius: Theme.radius-small;
+                border-width: parent.chosen || parent.dragging ? Theme.hairline * 2 : Theme.hairline;
+                border-color: parent.chosen || parent.dragging ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : OnVideo.pressed;
+            }
+            touch := TouchArea {
+                property <length> grab;
+                property <length> pointer: self.absolute-position.x + self.mouse-x;
+                enabled: !clip.gone && !root.locked;
+                mouse-cursor: parent.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+                pointer-event(event) => {
+                    if event.button != PointerEventButton.left { return; }
+                    if event.kind == PointerEventKind.down {
+                        self.grab = self.pointer;
+                    } else if event.kind == PointerEventKind.up {
+                        if parent.dragging {
+                            root.drag-row = -1;
+                            root.dropped(row);
+                        } else {
+                            root.picked(row, self.mouse-x / max(1px, self.width));
+                        }
+                    } else if event.kind == PointerEventKind.cancel && parent.dragging {
+                        root.drag-row = -1;
+                        root.dropped(row);
+                    }
+                }
+                moved => {
+                    if !self.pressed { return; }
+                    let by = self.pointer - self.grab;
+                    if root.drag-row < 0 && root.count > 1 && abs(by) > Theme.unit * 1.5 {
+                        root.drag-row = row;
+                    }
+                    if root.drag-row == row {
+                        root.drag-offset = by;
+                        root.dragged-to(row, clip.x + clip.width / 2 + by / track.width);
+                    }
+                }
+            }
+        }
+    }
+
+    // Where the player is: a line through the track with a handle over it.
+    if root.playhead >= 0 && root.drag-row < 0: Rectangle {
+        x: clamp(root.playhead, 0, 1) * track.width - self.width / 2;
+        y: strip.y;
+        width: Theme.unit * 3;
+        height: strip.height + track.height;
+        Rectangle {
+            y: Theme.unit * 2;
+            width: Theme.hairline * 2;
+            height: parent.height - self.y;
+            background: OnVideo.ink;
+            drop-shadow-blur: Theme.unit;
+            drop-shadow-color: #00000099;
+        }
+        Rectangle {
+            y: (strip.height - self.height) / 2;
+            width: Theme.unit * 3;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: OnVideo.ink;
+        }
+    }
+}
+
+// The whole edit on one plate, in the place of the player's controls: which page, and what is done with all of it; the
+// page itself; the player with the tools. Every page but the colors in a narrow window is as tall.
+export component EditPlate inherits VideoPlate {
+    // 0 — the pieces, 1 — the filters, 2 — the colors, 3 — the compression.
+    in-out property <int> tab;
+    // Which pages have something to put back.
+    in property <[bool]> tabs-changed;
+    // It is being written: until then nothing of it can be changed. `progress`: 0..1; −1 — not known.
+    in property <bool> locked;
+    in property <float> progress: -1;
+    // Another file is being written.
+    in property <bool> busy;
+
+    in property <[ClipView]> clips;
+    in property <int> selected;
+    // How many pieces there are (the rows count the closing ones too).
+    in property <int> count;
+    // Where the player is on the edited track, 0..1; −1: that place was cut out.
+    in property <float> playhead;
+    // The same in seconds of the track, and its length.
+    in property <float> position;
+    in property <float> duration;
+    // The pieces go to their places without a slide.
+    in property <bool> still;
+    in property <bool> playing;
+    in property <bool> muted;
+    in-out property <float> volume;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+
+    in property <[FilterView]> filters;
+    in property <int> filter;
+    in property <float> strength: 1;
+    in property <[string]> names;
+    in property <[float]> values;
+
+    in property <int> press-mode;
+    in property <string> result-size;
+    in property <string> result-change;
+    in property <bool> smaller;
+    in property <string> before-text;
+    in property <string> note;
+    in property <bool> note-bad;
+    in-out property <float> quality: 60;
+    in-out property <string> target-mb;
+    in property <int> codec;
+    in property <string> frame-text;
+    in property <bool> custom-frame;
+    in-out property <string> out-width;
+    in-out property <string> out-height;
+    in property <bool> keep-ratio: true;
+    in property <bool> has-audio;
+    in property <bool> keep-audio;
+
+    callback reset(int);
+    // The right edge of the button, for the place of the list.
+    callback save(length);
+    callback stop-saving();
+    callback close();
+    callback toggle-play();
+    callback mute();
+    callback volume-changed(float);
+    callback split();
+    callback remove-clip();
+    callback undo();
+    callback redo();
+    // The row, and where in the piece (0..1).
+    callback picked(int, float);
+    // The row, and where its middle is on the track (0..1).
+    callback dragged-to(int, float);
+    callback dropped(int);
+    callback seek(float, bool);
+    callback filter-picked(int);
+    callback strength-slid(float, bool);
+    callback slid(int, float, bool);
+    callback mode-picked(int);
+    callback quality-changed(float, bool);
+    callback target-typed(string);
+    callback codec-picked(int);
+    callback frame-clicked(length);
+    callback size-typed(bool, string);
+    callback ratio-toggled();
+    callback audio-toggled();
+
+    property <length> pad: Theme.unit * 3;
+    property <length> gap: Theme.unit * 2;
+    property <length> line: Theme.control-height;
+    property <length> inner: root.width - root.pad * 2;
+    property <length> page-height: root.line * 3.5;
+    property <length> strip-height: Theme.unit * 4;
+    out property <length> track-width: root.inner;
+    out property <length> wave-height: root.has-audio ? root.line * 0.8 : 0px;
+    out property <length> track-height: root.page-height - root.strip-height - root.wave-height;
+
+    property <int> columns: root.inner < root.line * 20 ? 2 : root.inner < root.line * 44 ? 3 : 4;
+    property <int> color-rows: ceil(root.names.length / root.columns);
+    property <length> color-row: max(root.line * 0.8, min(root.line, root.page-height / max(1, root.color-rows)));
+    property <length> body-height: root.tab == 2 ? max(root.page-height, root.color-row * root.color-rows) : root.page-height;
+    animate body-height { duration: Theme.anim; easing: Motion.easing; }
+    height: root.pad * 1.5 + root.line * 2 + root.gap * 2 + root.body-height;
+
+    // ---- Which page, and what is done with the whole ----
+    tabs := VideoSegments {
+        x: root.pad;
+        y: root.pad * 0.75;
+        segment-width: root.line * 1.2;
+        enabled: !root.locked;
+        tips-above: true;
+        items: [
+            { icon: Icons.scissors, tip: "Нарезка" },
+            { icon: Icons.sparkles, tip: "Фильтры" },
+            { icon: Icons.palette, tip: "Цвета" },
+            { icon: Icons.shrink, tip: "Сжатие" },
+        ];
+        selected: root.tab;
+        picked(index) => { root.tab = index; }
+    }
+    Text {
+        x: tabs.x + tabs.width + root.pad;
+        y: tabs.y;
+        width: max(0px, actions.x - self.x - root.gap);
+        height: root.line;
+        text: root.locked ? "Сохранение…" + (root.progress >= 0 ? " " + round(root.progress * 100) + " %" : "") : tabs.items[root.tab].tip;
+        overflow: elide;
+        vertical-alignment: center;
+        font-weight: 600;
+        color: OnVideo.ink;
+    }
+    actions := HorizontalLayout {
+        x: root.width - self.width - root.pad + Theme.unit;
+        y: tabs.y;
+        width: self.preferred-width;
+        height: root.line;
+        spacing: Theme.unit;
+        if !root.locked: VideoButton {
+            icon: Icons.rotate-ccw;
+            label: "Сбросить вкладку";
+            enabled: root.tabs-changed[root.tab];
+            clicked => { root.reset(root.tab); }
+        }
+        if !root.locked: VideoPill {
+            icon: Icons.floppy-disk;
+            text: "Сохранить";
+            primary: true;
+            opens: true;
+            compact: root.inner < root.line * 16;
+            enabled: !root.busy;
+            clicked => { root.save(self.absolute-position.x + self.width); }
+        }
+        if root.locked: VideoPill {
+            text: "Отменить";
+            backed: false;
+            clicked => { root.stop-saving(); }
+        }
+        VideoButton {
+            icon: Icons.x;
+            clicked => { root.close(); }
+        }
+    }
+
+    // ---- The page ----
+    body := Rectangle {
+        x: root.pad;
+        y: tabs.y + root.line + root.gap;
+        width: root.inner;
+        height: root.body-height;
+        if root.tab == 0: CutPage {
+            y: 0;
+            height: root.page-height;
+            locked: root.locked;
+            clips: root.clips;
+            selected: root.selected;
+            count: root.count;
+            playhead: root.playhead;
+            still: root.still;
+            strip-height: root.strip-height;
+            frames-height: root.track-height;
+            wave-height: root.wave-height;
+            picked(row, at) => { root.picked(row, at); }
+            dragged-to(row, at) => { root.dragged-to(row, at); }
+            dropped(row) => { root.dropped(row); }
+            seek(at, done) => { root.seek(at, done); }
+        }
+        if root.tab != 0: Rectangle {
+            clip: true;
+            opacity: root.locked ? 0.4 : 1;
+            if root.tab == 1: FiltersPage {
+                y: 0;
+                height: root.page-height;
+                filters: root.filters;
+                filter: root.filter;
+                strength: root.strength;
+                filter-picked(index) => { root.filter-picked(index); }
+                strength-slid(value, done) => { root.strength-slid(value, done); }
+            }
+            if root.tab == 2: EditPage {
+                property <length> between: root.line * 0.75;
+                property <length> column: (self.width - self.between * (root.columns - 1)) / root.columns;
+                y: 0;
+                height: root.body-height;
+                for name[index] in root.names: LookSlider {
+                    x: floor(index / root.color-rows) * (parent.column + parent.between);
+                    y: mod(index, root.color-rows) * root.color-row + (root.color-row - self.height) / 2;
+                    width: parent.column;
+                    name: name;
+                    name-width: clamp(parent.column * 0.4, Theme.control-height * 3.1, Theme.control-height * 3.5);
+                    // Sharpness has nothing below zero.
+                    minimum: index == 9 ? 0 : -1;
+                    value: root.values[index];
+                    slid(value, done) => { root.slid(index, value, done); }
+                }
+            }
+            if root.tab == 3: CompressPage {
+                y: 0;
+                height: root.page-height;
+                mode: root.press-mode;
+                result-size: root.result-size;
+                result-change: root.result-change;
+                smaller: root.smaller;
+                before-text: root.before-text;
+                note: root.note;
+                note-bad: root.note-bad;
+                quality <=> root.quality;
+                target-mb <=> root.target-mb;
+                codec: root.codec;
+                frame-text: root.frame-text;
+                custom-frame: root.custom-frame;
+                out-width <=> root.out-width;
+                out-height <=> root.out-height;
+                keep-ratio: root.keep-ratio;
+                has-audio: root.has-audio;
+                keep-audio: root.keep-audio;
+                mode-picked(index) => { root.mode-picked(index); }
+                quality-changed(value, done) => { root.quality-changed(value, done); }
+                target-typed(text) => { root.target-typed(text); }
+                codec-picked(index) => { root.codec-picked(index); }
+                frame-clicked(left) => { root.frame-clicked(left); }
+                size-typed(width, text) => { root.size-typed(width, text); }
+                ratio-toggled => { root.ratio-toggled(); }
+                audio-toggled => { root.audio-toggled(); }
+            }
+            if root.locked: TouchArea { mouse-cursor: not-allowed; }
+        }
+    }
+
+    // ---- The player ----
+    play := VideoButton {
+        x: root.pad - Theme.unit;
+        y: root.height - self.height - root.pad * 0.75;
+        icon: root.playing ? Icons.pause : Icons.play;
+        label: root.playing ? "Пауза (Пробел)" : "Играть (Пробел)";
+        clicked => { root.toggle-play(); }
+    }
+    sound := VolumeControl {
+        x: play.x + play.width + Theme.unit;
+        y: play.y;
+        muted: root.muted;
+        volume <=> root.volume;
+        mute => { root.mute(); }
+        volume-changed(value) => { root.volume-changed(value); }
+    }
+    if root.tab != 0: VideoSlider {
+        x: sound.x + sound.width + Theme.unit * 2;
+        y: play.y + (root.line - self.height) / 2;
+        width: max(root.line, time.x - Theme.unit * 3 - self.x);
+        controlled: true;
+        value: max(0, root.playhead);
+        changed(value) => { root.seek(value, false); }
+        released(value) => { root.seek(value, true); }
+    }
+    time := TimeText {
+        x: root.tab == 0 ? sound.x + sound.width + Theme.unit * 2 : tools.x - self.width - Theme.unit * 3;
+        y: play.y;
+        height: root.line;
+        position: root.position;
+        duration: root.duration;
+    }
+    // ---- The tools ----
+    tools := HorizontalLayout {
+        x: root.width - self.width - root.pad + Theme.unit;
+        y: play.y;
+        width: self.preferred-width;
+        height: root.line;
+        spacing: Theme.unit;
+        VideoButton { icon: Icons.undo-2; label: "Отменить (Ctrl+Z)"; enabled: root.can-undo && !root.locked; clicked => { root.undo(); } }
+        VideoButton { icon: Icons.redo-2; label: "Вернуть (Ctrl+Shift+Z)"; enabled: root.can-redo && !root.locked; clicked => { root.redo(); } }
+        if root.tab == 0: VideoButton { icon: Icons.scissors; label: "Разрезать (S)"; enabled: root.playhead >= 0 && !root.locked; clicked => { root.split(); } }
+        if root.tab == 0: VideoButton { icon: Icons.trash-2; label: "Удалить кусок (Delete)"; enabled: root.count > 1 && !root.locked; clicked => { root.remove-clip(); } }
+    }
+}

@@ -1,0 +1,91 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Icon } from "icon.slint";
+
+export enum ButtonKind { normal, primary, danger, ghost }
+
+export component ButtonKeys inherits FocusScope {
+    callback activated;
+    width: 0px;
+    height: 0px;
+    focus-on-click: false;
+    key-pressed(event) => {
+        if event.text == Key.Return || event.text == Key.Space {
+            return accept;
+        }
+        reject
+    }
+    key-released(event) => {
+        if event.text == Key.Return || event.text == Key.Space {
+            root.activated();
+            return accept;
+        }
+        reject
+    }
+}
+
+export component Button {
+    in property <string> text;
+    in property <image> icon;
+    in property <ButtonKind> kind: normal;
+    in property <length> corner-radius: Theme.radius-small;
+    in property <bool> enabled: true;
+    // It opens a list.
+    in property <bool> opens;
+    callback clicked;
+
+    property <bool> filled: kind == ButtonKind.primary || kind == ButtonKind.danger;
+    property <color> fill: kind == ButtonKind.primary ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y)
+        : kind == ButtonKind.danger ? Theme.danger
+        : kind == ButtonKind.ghost ? transparent
+        : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+    property <color> hover-fill: filled ? fill.mix((Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text), 85%) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover);
+    property <color> ink: filled ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+
+    height: Theme.control-height;
+    opacity: enabled ? 1 : 0.5;
+
+    Rectangle {
+        border-radius: root.corner-radius;
+        border-width: keys.has-focus || root.kind == ButtonKind.normal ? Theme.hairline : 0;
+        border-color: keys.has-focus ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y)
+            : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+        background: touch.pressed && !root.filled ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active : Theme.color.surface-active) : touch.has-hover ? root.hover-fill : root.fill;
+        animate background { duration: Theme.anim; easing: Motion.easing; }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.unit * 3;
+        padding-right: Theme.unit * 3;
+        spacing: Theme.unit * 2;
+        alignment: center;
+        if root.icon.width > 0: Icon {
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+            colorize: root.ink;
+        }
+        Text {
+            text: root.text;
+            color: root.ink;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+        }
+        if root.opens: Icon {
+            y: (parent.height - self.height) / 2;
+            width: Theme.icon-size * 0.9;
+            source: Icons.chevron-down;
+            colorize: root.ink;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    keys := ButtonKeys {
+        enabled: root.enabled;
+        activated => { root.clicked(); }
+    }
+}

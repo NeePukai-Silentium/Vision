@@ -1,0 +1,512 @@
+import { CheckBox } from "checkbox.slint";
+import { Card } from "page.slint";
+import { ScrollArea } from "scroll-area.slint";
+import { ButtonKeys } from "button.slint";
+import { Dropdown, ChoiceDropdown } from "dropdown.slint";
+import { MutedText } from "label.slint";
+export { ChoiceDropdown } from "dropdown.slint";
+export { MutedText } from "label.slint";
+import { MenuRow } from "menu-item.slint";
+import { Theme } from "../theme.slint";
+import { LineEdit as ThemeLineEdit } from "line-edit.slint";
+
+// Editors of `key = value` fields: text, a list of choices, a font, a color with a palette, a checkbox.
+// Used by the debug panel and by the theme block of every app's settings (theme-settings.slint).
+// What they change goes to the Rust side through the `Editor` global; `id` is the field's number there.
+
+export enum FieldKind { text, choices, font, color, checkbox }
+
+export struct Field {
+    id: int,
+    name: string,
+    tip: string,
+    kind: FieldKind,
+    value: string,
+    choices: [string],
+    color: color,
+}
+
+
+export global Editor {
+    in property <image> checker;
+    in property <bool> history-enabled;
+
+    callback text-edited(id: int, text: string);
+    // The end of one edit of a text field (focus left it or Enter): the next typing is a new undo step.
+    callback edit-finished();
+    callback choice-picked(id: int, choice: string);
+    callback add-font(id: int);
+    // Called from Rust when the system dialog of `add-font` returns a file.
+    callback font-chosen(id: int, file: string);
+    callback color-drag-started(id: int);
+    callback color-dragged(id: int, color: color);
+    callback color-drag-finished(id: int);
+    pure callback is-color(text: string) -> bool;
+    pure callback parse-color(text: string) -> color;
+    callback undo();
+    callback redo();
+
+    // Ctrl+Z / Ctrl+Y, also with the Russian layout (the keys give "я" and "н" there).
+    public function shortcut(event: KeyEvent) -> EventResult {
+        if (!self.history-enabled || !event.modifiers.control || event.modifiers.alt || event.modifiers.shift) {
+            return EventResult.reject;
+        }
+        if (event.text == "z" || event.text == "Z" || event.text == "я" || event.text == "Я") {
+            self.undo();
+            return EventResult.accept;
+        }
+        if (event.text == "y" || event.text == "Y" || event.text == "н" || event.text == "Н") {
+            self.redo();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+}
+
+
+component ValueEdit inherits ThemeLineEdit {
+    in property <string> value;
+    callback value-edited(text: string);
+
+    text: root.value;
+    changed value => {
+        if (self.text != root.value) {
+            self.text = root.value;
+        }
+    }
+    edited(text) => {
+        root.value-edited(text);
+    }
+    accepted => {
+        Editor.edit-finished();
+    }
+    changed has-focus => {
+        if (!self.has-focus) {
+            Editor.edit-finished();
+        }
+    }
+}
+
+component Checker inherits Image {
+    source: Editor.checker;
+    horizontal-tiling: repeat;
+    vertical-tiling: repeat;
+}
+
+// The round marker on the palette's square and strips.
+component Marker inherits Rectangle {
+    in property <color> fill;
+
+    width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    border-width: 2px;
+    border-color: #ffffff;
+    background: root.fill;
+    drop-shadow-blur: 3px;
+    drop-shadow-color: #00000080;
+}
+
+// A strip (hue or transparency) with a marker you drag along it.
+component Strip inherits Rectangle {
+    in property <brush> fill;
+    in property <bool> checkered;
+    in property <float> position;
+    in property <color> marker-fill;
+    callback started();
+    callback moved(position: float);
+    callback finished();
+
+    height: 16px;
+
+    Rectangle {
+        y: 2px;
+        height: 12px;
+        border-radius: 6px;
+        clip: true;
+
+        if root.checkered: Checker { }
+
+        Rectangle {
+            background: root.fill;
+        }
+    }
+
+    Marker {
+        x: root.position * (root.width - self.width);
+        y: 0;
+        fill: root.marker-fill;
+    }
+
+    TouchArea {
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                root.started();
+                root.moved(clamp(self.mouse-x / self.width, 0, 1));
+            }
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                root.finished();
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.moved(clamp(self.mouse-x / self.width, 0, 1));
+            }
+        }
+    }
+}
+
+component ColorControl inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> display;
+    in property <brush> fill;
+    in property <bool> checkered;
+    in property <float> position;
+    in property <color> marker-fill;
+    callback started;
+    callback moved(float);
+    callback finished;
+
+    spacing: Theme.unit * 2;
+    Text {
+        width: Theme.font-size * 0.9;
+        text: root.label;
+        color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+        vertical-alignment: center;
+    }
+    Strip {
+        horizontal-stretch: 1;
+        y: (parent.height - self.height) / 2;
+        fill: root.fill;
+        checkered: root.checkered;
+        position: root.position;
+        marker-fill: root.marker-fill;
+        started => { root.started(); }
+        moved(value) => { root.moved(value); }
+        finished => { root.finished(); }
+    }
+    MutedText {
+        width: max(42px, Theme.font-size * 3);
+        text: root.display;
+        horizontal-alignment: right;
+    }
+}
+
+// `RRGGBB` / `RRGGBBAA` field: a swatch that opens our own palette.
+export component ColorField inherits Rectangle {
+    in property <Field> field;
+    in property <length> window-height;
+    property <color> border-ink: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+    property <color> muted-ink: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+    property <length> palette-width: max(280px, Theme.font-size * 10);
+    property <int> openings;
+    // The palette keeps its own hue, saturation and brightness: they can't be recovered from a grey color.
+    property <float> hue;
+    property <float> saturation;
+    property <float> brightness;
+    property <float> alpha;
+    property <color> picked: hsv(root.hue, root.saturation, root.brightness, root.alpha);
+
+    height: Theme.control-height;
+
+    function take(color: color) {
+        root.hue = color.to-hsv().hue;
+        root.saturation = color.to-hsv().saturation;
+        root.brightness = color.to-hsv().value;
+        root.alpha = color.to-hsv().alpha;
+    }
+
+    function pick() {
+        Editor.color-dragged(root.field.id, root.picked);
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 44px;
+                height: 24px;
+                border-radius: 4px;
+                clip: true;
+
+                Checker { }
+
+                Rectangle {
+                    background: root.field.color;
+                }
+
+                Rectangle {
+                    border-radius: 4px;
+                    border-width: 1px;
+                    border-color: root.border-ink;
+                }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: root.field.name;
+                    clicked => {
+                        root.take(root.field.color);
+                        popup.show();
+                        root.openings += 1;
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: root.field.value;
+            vertical-alignment: center;
+            color: root.muted-ink;
+        }
+    }
+
+    popup := PopupWindow {
+        x: min(0px, root.width - root.palette-width);
+        y: root.absolute-position.y + root.height + 4px + layout.preferred-height > root.window-height
+            ? max(-root.absolute-position.y, -layout.preferred-height - 4px) : root.height + 4px;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            width: root.palette-width;
+            height: layout.preferred-height;
+            background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: root.border-ink;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).scrim : Theme.color.scrim);
+
+            FocusScope {
+                capture-key-pressed(event) => {
+                    if event.text == Key.Escape {
+                        popup.close();
+                        return accept;
+                    }
+                    let clipboard = hex.clipboard-shortcut(event);
+                    return clipboard == accept ? accept : Editor.shortcut(event);
+                }
+
+                layout := VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+
+                    // Saturation left to right, brightness bottom to top.
+                    Rectangle {
+                        height: 132px;
+
+                        Rectangle {
+                            border-radius: 4px;
+                            clip: true;
+                            background: hsv(root.hue, 1, 1);
+
+                            Rectangle {
+                                background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%);
+                            }
+
+                            Rectangle {
+                                background: @linear-gradient(0deg, #000000 0%, #00000000 100%);
+                            }
+                        }
+
+                        Marker {
+                            x: root.saturation * parent.width - self.width / 2;
+                            y: (1 - root.brightness) * parent.height - self.height / 2;
+                            fill: hsv(root.hue, root.saturation, root.brightness);
+                        }
+
+                        TouchArea {
+                            function move-to(x: length, y: length) {
+                                root.saturation = clamp(x / self.width, 0, 1);
+                                root.brightness = 1 - clamp(y / self.height, 0, 1);
+                                root.pick();
+                            }
+
+                            pointer-event(event) => {
+                                if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                                    Editor.color-drag-started(root.field.id);
+                                    self.move-to(self.mouse-x, self.mouse-y);
+                                }
+                                if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                                    Editor.color-drag-finished(root.field.id);
+                                }
+                            }
+                            moved => {
+                                if (self.pressed) {
+                                    self.move-to(self.mouse-x, self.mouse-y);
+                                }
+                            }
+                        }
+                    }
+
+                    ColorControl {
+                        label: "H";
+                        display: "\{round(root.hue)}°";
+                        fill: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.667%, #00ff00 33.333%, #00ffff 50%, #0000ff 66.667%, #ff00ff 83.333%, #ff0000 100%);
+                        position: root.hue / 360;
+                        marker-fill: hsv(root.hue, 1, 1);
+                        started => {
+                            Editor.color-drag-started(root.field.id);
+                        }
+                        moved(position) => {
+                            root.hue = position * 360;
+                            root.pick();
+                        }
+                        finished => {
+                            Editor.color-drag-finished(root.field.id);
+                        }
+                    }
+
+                    ColorControl {
+                        label: "S";
+                        display: "\{round(root.saturation * 100)}%";
+                        fill: @linear-gradient(90deg, hsv(root.hue, 0, root.brightness) 0%, hsv(root.hue, 1, root.brightness) 100%);
+                        position: root.saturation;
+                        marker-fill: hsv(root.hue, root.saturation, root.brightness);
+                        started => { Editor.color-drag-started(root.field.id); }
+                        moved(value) => { root.saturation = value; root.pick(); }
+                        finished => { Editor.color-drag-finished(root.field.id); }
+                    }
+
+                    ColorControl {
+                        label: "V";
+                        display: "\{round(root.brightness * 100)}%";
+                        fill: @linear-gradient(90deg, #000000 0%, hsv(root.hue, root.saturation, 1) 100%);
+                        position: root.brightness;
+                        marker-fill: hsv(root.hue, root.saturation, root.brightness);
+                        started => { Editor.color-drag-started(root.field.id); }
+                        moved(value) => { root.brightness = value; root.pick(); }
+                        finished => { Editor.color-drag-finished(root.field.id); }
+                    }
+
+                    ColorControl {
+                        label: "α";
+                        display: "\{round(root.alpha * 100)}%";
+                        checkered: true;
+                        fill: @linear-gradient(90deg, hsv(root.hue, root.saturation, root.brightness, 0) 0%, hsv(root.hue, root.saturation, root.brightness, 1) 100%);
+                        position: root.alpha;
+                        marker-fill: root.picked;
+                        started => {
+                            Editor.color-drag-started(root.field.id);
+                        }
+                        moved(position) => {
+                            root.alpha = position;
+                            root.pick();
+                        }
+                        finished => {
+                            Editor.color-drag-finished(root.field.id);
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            Rectangle {
+                                width: 32px;
+                                height: 24px;
+                                border-radius: 4px;
+                                clip: true;
+
+                                Checker { }
+
+                                Rectangle {
+                                    background: root.field.color;
+                                }
+                            }
+                        }
+
+                        hex := ThemeLineEdit {
+                            property <string> value: root.field.value;
+                            property <int> openings: root.openings;
+                            text: self.value;
+                            placeholder: "RRGGBB или RRGGBBAA";
+                            changed openings => {
+                                self.text = self.value;
+                                self.focus();
+                            }
+                            changed value => {
+                                if (self.text != self.value) { self.text = self.value; }
+                            }
+                            edited(text) => {
+                                if (Editor.is-color(text)) {
+                                    Editor.text-edited(root.field.id, text);
+                                    root.take(Editor.parse-color(text));
+                                }
+                            }
+                            accepted(text) => {
+                                if (Editor.is-color(text)) { popup.close(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component FieldRow inherits Rectangle {
+    in property <Field> field;
+    in property <length> window-height;
+    in property <bool> allow-custom-font;
+
+    min-height: Theme.control-height + Theme.unit;
+
+    HorizontalLayout {
+        spacing: Theme.unit * 3;
+
+        Text {
+            width: parent.width * 0.55;
+            color: Theme.at(self.absolute-position.x, self.absolute-position.y).text;
+            text: root.field.name;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.field.kind == FieldKind.text: ValueEdit {
+            value: root.field.value;
+            value-edited(text) => {
+                Editor.text-edited(root.field.id, text);
+            }
+        }
+
+        if root.field.kind == FieldKind.choices || root.field.kind == FieldKind.font: VerticalLayout {
+            alignment: center;
+
+            ChoiceDropdown {
+                choices: root.field.choices;
+                value: root.field.value;
+                extra-action: root.field.kind == FieldKind.font && root.allow-custom-font ? "Добавить свой…" : "";
+                window-height: root.window-height;
+                picked(choice) => { Editor.choice-picked(root.field.id, choice); }
+                extra-clicked => { Editor.add-font(root.field.id); }
+            }
+        }
+
+        if root.field.kind == FieldKind.color: ColorField {
+            field: root.field;
+            window-height: root.window-height;
+        }
+
+        if root.field.kind == FieldKind.checkbox: HorizontalLayout {
+            alignment: start;
+            CheckBox {
+                checked: root.field.value == "true";
+                toggled => {
+                    Editor.choice-picked(root.field.id, self.checked ? "true" : "false");
+                }
+            }
+        }
+    }
+
+    if root.field.tip != "": Tooltip {
+        text: @markdown("\{root.field.tip}");
+    }
+}
+

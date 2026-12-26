@@ -1,0 +1,101 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icon } from "icon.slint";
+import { ButtonKeys } from "button.slint";
+import { Tooltip } from "tooltip.slint";
+
+// Square (or round) button with a single icon. `active` marks a toggled state (view switches, theme).
+export component IconButton {
+    in property <image> icon;
+    in property <bool> active;
+    in property <bool> danger-hover;
+    in property <bool> round;
+    // Filled accent circle, for the main action of a page.
+    in property <bool> primary;
+    // A quiet surface under the icon even without the mouse, like the pills of segmented switches and the search.
+    in property <bool> filled;
+    in property <bool> flat;
+    in property <bool> text-color;
+    // Looks hovered without the mouse (e.g. while a file is dragged over the place it would go).
+    in property <bool> highlighted;
+    // Hovered (or highlighted), the button takes the look of a primary one: accent fill, light icon.
+    in property <bool> accent-hover;
+    in property <bool> enabled: true;
+    // Icon color while `active` (the favorite mark has its own color).
+    in property <color> active-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+    in property <length> size: Theme.control-height;
+    in property <length> icon-size: Theme.icon-size;
+    // Tooltip text, shown while the mouse is over the button.
+    in property <string> label;
+    // A hairline frame around the button even without focus.
+    in property <bool> outlined;
+    // 0..1: how far the button is pulled to the accent look (e.g. "save" while there are unsaved changes).
+    in property <float> emphasis;
+    out property <bool> has-hover: touch.has-hover;
+    property <bool> shown-hover: touch.has-hover || root.highlighted;
+    property <bool> accent-shown: root.accent-hover && root.shown-hover;
+    callback clicked;
+
+    width: size;
+    height: size;
+    opacity: root.enabled ? 1 : 0.38;
+
+    function update-tooltip() {
+        if touch.has-hover && root.label != "" {
+            Tooltip.text = root.label;
+            Tooltip.x = root.absolute-position.x + root.width / 2;
+            Tooltip.y = root.absolute-position.y + root.height / 2;
+            Tooltip.shown = true;
+        }
+    }
+    changed label => { root.update-tooltip(); }
+
+    Rectangle {
+        border-radius: root.round || root.primary ? self.height / 2 : Theme.radius-small;
+        border-width: keys.has-focus || root.outlined ? Theme.hairline : 0px;
+        border-color: !keys.has-focus && root.outlined ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y).mix((Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border), root.emphasis) : root.primary ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y)
+            : Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+        property <color> plain-background: root.flat ? transparent : root.primary ? ((touch.has-hover || touch.pressed) ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y).mix(Theme.at(self.absolute-position.x, self.absolute-position.y).text, touch.pressed ? 78% : 90%) : Theme.accent-at(self.absolute-position.x, self.absolute-position.y))
+            : root.accent-shown ? (touch.pressed ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y).mix(Theme.at(self.absolute-position.x, self.absolute-position.y).text, 78%) : Theme.accent-at(self.absolute-position.x, self.absolute-position.y))
+            : root.danger-hover && touch.has-hover ? Theme.danger
+            : touch.pressed || root.active ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active : Theme.color.surface-active)
+            : root.shown-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover)
+            : root.filled ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface) : transparent;
+        background: root.emphasis > 0 ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y).mix(self.plain-background, root.emphasis) : self.plain-background;
+        animate plain-background { duration: Theme.anim; easing: Motion.easing; }
+        drop-shadow-blur: root.primary || root.accent-shown ? Theme.unit * 3 : 0;
+        drop-shadow-offset-y: root.primary || root.accent-shown ? Theme.unit : 0;
+        drop-shadow-color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).scrim : Theme.color.scrim).transparentize(40%);
+    }
+
+    Icon {
+        width: root.icon-size;
+        height: root.icon-size;
+        source: root.icon;
+        property <color> plain-ink: root.primary || root.accent-shown || (root.danger-hover && touch.has-hover) ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y)
+            : root.text-color ? Theme.at(self.absolute-position.x, self.absolute-position.y).text
+            : root.active ? root.active-color : root.shown-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+        animate plain-ink { duration: Theme.anim; easing: Motion.easing; }
+        colorize: root.emphasis > 0 ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y).mix(self.plain-ink, root.emphasis) : self.plain-ink;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        changed has-hover => {
+            if self.has-hover { root.update-tooltip(); } else if root.label != "" { Tooltip.shown = false; }
+        }
+        clicked => {
+            // What the click opens is not covered by the tooltip; a changed label brings it back.
+            if root.label != "" { Tooltip.shown = false; }
+            root.clicked();
+        }
+    }
+
+    keys := ButtonKeys {
+        enabled: root.enabled;
+        activated => { root.clicked(); }
+    }
+
+    // Extra marks on top, e.g. a dot.
+    @children
+}

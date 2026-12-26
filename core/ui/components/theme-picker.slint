@@ -1,0 +1,179 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Grid } from "page.slint";
+import { Toggle } from "toggle.slint";
+import { CheckBox } from "checkbox.slint";
+import { Hint } from "hint.slint";
+
+// The theme block of an app's settings (Ecosystem.md, «Набор тем»): the theme sets as cards, light or dark,
+// and «only for this app». The Rust side is core/src/app_theme.rs; the app exports `ThemeChoice` and `ThemeCard`.
+
+// A theme set as a card: both looks in small.
+export struct ThemeCard {
+    id: string,
+    name: string,
+    light-bg: color,
+    light-surface: color,
+    light-text: color,
+    light-accent: color,
+    dark-bg: color,
+    dark-surface: color,
+    dark-text: color,
+    dark-accent: color,
+}
+
+export global ThemeChoice {
+    in property <[ThemeCard]> themes;
+    // The set in effect.
+    in property <string> theme-id;
+    // The app keeps its own theme instead of the ecosystem's.
+    in-out property <bool> own;
+    // Other apps that keep their own theme, one per line; empty when there are none.
+    in property <string> overrides;
+    // A choice for the whole ecosystem also drops the own themes of the other apps.
+    in-out property <bool> reset-others;
+    // (x, y): where the wave of the new theme starts, window coordinates.
+    callback theme-picked(id: string, x: length, y: length);
+    callback mode-picked(dark: bool, x: length, y: length);
+    callback own-toggled(own: bool, x: length, y: length);
+}
+
+// One look of a set in small: a panel, a line of text and an accent button on its background.
+component Look inherits Rectangle {
+    in property <color> panel;
+    in property <color> text;
+    in property <color> accent;
+
+    Rectangle {
+        x: Theme.unit * 3;
+        y: Theme.unit * 3;
+        width: parent.width - Theme.unit * 6;
+        height: Theme.unit * 4;
+        border-radius: Theme.radius-small / 2;
+        background: root.panel;
+    }
+    Rectangle {
+        x: Theme.unit * 3;
+        y: Theme.unit * 10;
+        width: (parent.width - Theme.unit * 6) * 0.6;
+        height: Theme.unit * 1.5;
+        border-radius: self.height / 2;
+        background: root.text.with-alpha(0.7);
+    }
+    Rectangle {
+        x: Theme.unit * 3;
+        y: parent.height - Theme.unit * 8;
+        width: Theme.unit * 10;
+        height: Theme.unit * 5;
+        border-radius: self.height / 2;
+        background: root.accent;
+    }
+}
+
+// A theme set to pick: its light and dark looks side by side and its name; the chosen one is outlined in the accent.
+component ThemeTile inherits Rectangle {
+    in property <ThemeCard> set;
+    in property <bool> selected;
+    callback picked(x: length, y: length);
+
+    border-radius: Theme.radius;
+    background: touch.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover) : transparent;
+    border-width: root.selected ? Theme.hairline * 2 : Theme.hairline;
+    border-color: root.selected ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y)
+        : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+    animate background, border-color { duration: Theme.anim; easing: Motion.easing; }
+
+    VerticalLayout {
+        padding: Theme.unit * 2;
+        spacing: Theme.unit * 2;
+        Rectangle {
+            height: Theme.unit * 22;
+            border-radius: Theme.radius-small;
+            clip: true;
+            HorizontalLayout {
+                Look {
+                    background: root.set.light-bg;
+                    panel: root.set.light-surface;
+                    text: root.set.light-text;
+                    accent: root.set.light-accent;
+                }
+                Look {
+                    background: root.set.dark-bg;
+                    panel: root.set.dark-surface;
+                    text: root.set.dark-text;
+                    accent: root.set.dark-accent;
+                }
+            }
+        }
+        Text {
+            text: root.set.name;
+            color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+            font-size: Theme.font-size;
+            font-weight: root.selected ? 600 : 400;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+    }
+}
+
+export component ThemePicker inherits VerticalLayout {
+    // «Только для <app-name>».
+    in property <string> app-name;
+    in property <length> card-width: Theme.unit * 50;
+
+    spacing: Theme.unit * 3;
+
+    tiles := Rectangle {
+        property <length> gap: Theme.unit * 3;
+        property <length> tile-height: Theme.unit * 22 + Theme.unit * 4 + Theme.unit * 2 + Theme.font-size * 1.5;
+        property <int> columns: Grid.columns(self.width, root.card-width, self.gap);
+        height: Grid.rows(ThemeChoice.themes.length, self.columns) * (self.tile-height + self.gap) - self.gap;
+        for set[index] in ThemeChoice.themes: ThemeTile {
+            x: mod(index, tiles.columns) * (root.card-width + tiles.gap);
+            y: floor(index / tiles.columns) * (tiles.tile-height + tiles.gap);
+            width: root.card-width;
+            height: tiles.tile-height;
+            set: set;
+            selected: set.id == ThemeChoice.theme-id;
+            picked(x, y) => { ThemeChoice.theme-picked(set.id, x, y); }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        Toggle {
+            items: [{ icon: Icons.sun }, { icon: Icons.moon }];
+            on: Theme.dark;
+            toggled => {
+                ThemeChoice.mode-picked(!Theme.dark, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
+            }
+        }
+    }
+
+    CheckBox {
+        text: "Только для " + root.app-name;
+        checked <=> ThemeChoice.own;
+        toggled(checked) => {
+            ThemeChoice.own-toggled(checked, self.absolute-position.x + Theme.icon-size / 2, self.absolute-position.y + self.height / 2);
+        }
+    }
+
+    if !ThemeChoice.own && ThemeChoice.overrides != "": Rectangle {
+        height: reset.preferred-height;
+        reset := CheckBox {
+            width: parent.width;
+            text: "Сбросить приложения со своей темой";
+            checked <=> ThemeChoice.reset-others;
+        }
+        Hint {
+            hovered: reset.has-hover;
+            text: ThemeChoice.overrides;
+            anchor-x: reset.absolute-position.x + Theme.unit * 30;
+            anchor-y: reset.absolute-position.y + reset.height;
+        }
+    }
+}

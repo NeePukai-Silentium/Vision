@@ -1,0 +1,152 @@
+import { Theme, Motion } from "../theme.slint";
+
+// Vertical scrolling with a draggable scrollbar in its own gutter.
+// The content keeps its own height: a short page stays at the top instead of stretching.
+export component ScrollArea {
+    in property <length> content-height;
+    in property <bool> reserve-gutter: true;
+    in property <bool> snap-scroll-to-pixels;
+    in property <length> content-gap: Theme.scrollbar-gap;
+    in property <length> edge-inset;
+    // Use the final height to decide whether to display a bar during an expansion.
+    in property <length> scrollbar-viewport-height: root.height;
+    in-out property <length> scroll-y <=> flick.content-y;
+    out property <length> visible-height: flick.height;
+    out property <length> visible-width: flick.width;
+
+    property <length> overflow: max(0px, root.content-height - flick.height);
+    property <bool> show-bar: root.content-height > root.scrollbar-viewport-height && root.overflow > 0px;
+    property <length> track-height: max(0px, flick.height - 2 * Theme.scrollbar-gap);
+    property <length> bar-height: min(root.track-height, max(Theme.control-height, root.track-height * flick.height / max(root.content-height, Theme.hairline)));
+    changed overflow => {
+        if flick.content-y < -root.overflow { flick.content-y = -root.overflow; }
+    }
+
+    flick := Flickable {
+        x: 0px;
+        y: 0px;
+        mouse-drag-pan-enabled: false;
+        width: max(0px, root.width - (root.reserve-gutter || root.show-bar ? Theme.scrollbar-width + root.content-gap + root.edge-inset : 0px));
+        height: root.height;
+        content-width: self.width;
+        content-height: root.content-height;
+        // Smooth scrolling stops between pixels, and then each element rounds its own position differently:
+        // things shimmer by a pixel. Shifting the content by the remainder keeps it on whole pixels.
+        Rectangle {
+            x: 0px;
+            y: (root.snap-scroll-to-pixels ? round(flick.content-y / Theme.pixel) * Theme.pixel
+                : Motion.image-edge(flick.content-y, 0px)) - flick.content-y;
+            width: flick.width;
+            height: root.content-height;
+            @children
+        }
+    }
+
+    if root.show-bar: Rectangle {
+        x: root.width - self.width - root.edge-inset;
+        y: Theme.scrollbar-gap;
+        width: Theme.scrollbar-width;
+        height: root.track-height;
+
+        Rectangle {
+            x: 0px;
+            y: (root.track-height - root.bar-height) * (-flick.content-y / root.overflow);
+            width: parent.width;
+            height: root.bar-height;
+            border-radius: self.width / 2;
+            background: bar.has-hover || bar.pressed ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active : Theme.color.surface-active);
+            animate background { duration: Theme.anim; easing: Motion.easing; }
+        }
+
+        bar := TouchArea {
+            property <length> start-scroll;
+            property <length> start-y;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    self.start-scroll = flick.content-y;
+                    self.start-y = self.mouse-y;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    flick.content-y = clamp(self.start-scroll - (self.mouse-y - self.start-y) * root.overflow / max(root.track-height - root.bar-height, Theme.hairline), -root.overflow, 0px);
+                }
+            }
+        }
+    }
+}
+
+export component PageScrollArea inherits ScrollArea {
+    edge-inset: Theme.scrollbar-gap;
+    @children
+}
+
+// A row that scrolls sideways: drag it, Shift + wheel, or the bar under it.
+export component HScrollArea {
+    in property <length> content-width;
+    in property <bool> reserve-gutter: true;
+    in property <length> content-gap: Theme.scrollbar-gap;
+    in property <length> snap-step;
+    in-out property <length> scroll-x <=> flick.content-x;
+    out property <length> visible-width: flick.width;
+
+    property <length> overflow: max(0px, root.content-width - flick.width);
+    property <length> shown-x: root.snap-step > 0px
+        ? (flick.content-x <= -root.overflow + Theme.pixel ? -root.overflow
+            : clamp(round(flick.content-x / root.snap-step) * root.snap-step, -root.overflow, 0px))
+        : flick.content-x;
+    animate shown-x { duration: root.snap-step > 0px ? Theme.anim : 0ms; easing: Motion.easing; }
+    property <length> bar-width: min(max(0px, flick.width - Theme.unit * 2), max(Theme.control-height, flick.width * flick.width / max(root.content-width, Theme.hairline)));
+    changed overflow => {
+        if flick.content-x < -root.overflow { flick.content-x = -root.overflow; }
+    }
+
+    flick := Flickable {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: max(0px, root.height - (root.reserve-gutter || root.overflow > 0 ? Theme.scrollbar-width + root.content-gap : 0px));
+        content-width: root.content-width;
+        content-height: self.height;
+        Rectangle {
+            x: Motion.image-edge(root.shown-x, 0px) - flick.content-x;
+            y: 0px;
+            width: root.content-width;
+            height: flick.height;
+            @children
+        }
+    }
+
+    if root.overflow > 0: Rectangle {
+        x: 0px;
+        y: root.height - self.height;
+        height: Theme.scrollbar-width;
+        width: root.width;
+
+        Rectangle {
+            x: (root.width - root.bar-width) * (clamp(-root.shown-x / root.overflow, 0, 1));
+            y: 0px;
+            width: root.bar-width;
+            height: parent.height;
+            border-radius: self.height / 2;
+            background: bar.has-hover || bar.pressed ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active : Theme.color.surface-active);
+            animate background { duration: Theme.anim; easing: Motion.easing; }
+        }
+
+        bar := TouchArea {
+            property <length> start-scroll;
+            property <length> start-x;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    self.start-scroll = flick.content-x;
+                    self.start-x = self.mouse-x;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    flick.content-x = clamp(self.start-scroll - (self.mouse-x - self.start-x) * root.overflow / max(root.width - root.bar-width, Theme.hairline), -root.overflow, 0px);
+                }
+            }
+        }
+    }
+}

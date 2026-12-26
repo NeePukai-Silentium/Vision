@@ -1,0 +1,43 @@
+import { Theme } from "../theme.slint";
+import { Tooltip } from "tooltip.slint";
+
+// The tooltip of something that is not an IconButton (IconButton has its own `label`). Give it the control's
+// `has-hover` and the control's center and bottom (window coordinates); the bubble appears under it after half a second.
+export component Hint {
+    in property <bool> hovered;
+    in property <string> text;
+    in property <length> anchor-x;
+    in property <length> anchor-y;
+
+    width: 0px;
+    height: 0px;
+
+    changed hovered => {
+        if !self.hovered && Tooltip.text == root.text {
+            Tooltip.shown = false;
+        }
+    }
+
+    Timer {
+        interval: 500ms;
+        running: root.hovered && !Tooltip.shown && root.text != "";
+        triggered => {
+            Tooltip.text = root.text;
+            Tooltip.x = root.anchor-x;
+            Tooltip.y = root.anchor-y - Theme.unit * 3;
+            Tooltip.shown = true;
+        }
+    }
+}
+
+// The tooltip of a piece of information (a counter, a size, a format): put it inside, over the whole of it.
+export component HintArea inherits TouchArea {
+    in property <string> text;
+    Hint {
+        hovered: root.has-hover;
+        text: root.text;
+        anchor-x: root.absolute-position.x + root.width / 2;
+        // As IconButton does: counted from the middle, the bubble leaves the text itself in sight.
+        anchor-y: root.absolute-position.y + root.height / 2 + Theme.unit * 3;
+    }
+}

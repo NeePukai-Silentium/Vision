@@ -1,0 +1,93 @@
+import { Theme } from "../theme.slint";
+import { PageScrollArea } from "scroll-area.slint";
+import { PageFrame, AnimatedCard, SectionTitle } from "page.slint";
+import { Toggle } from "toggle.slint";
+
+// The settings of every app: a page in place of the window's content (not a window over it), a column of cards in
+// the middle that scrolls when it is taller than the window. The gear in the title bar opens and closes it; Esc too.
+// Cards go in as children, top to bottom.
+export component SettingsPage {
+    in property <bool> active;
+    // The column's width; narrower windows leave `Theme.unit * 6` on each side.
+    in property <length> column-width: Theme.control-height * 23.75;
+
+    property <length> side: max(Theme.unit * 6, (root.width - Theme.scrollbar-gutter - root.column-width) / 2);
+
+    PageFrame {
+        active: root.active;
+        width: root.width;
+        height: root.height;
+
+        PageScrollArea {
+            width: parent.width;
+            height: parent.height;
+            snap-scroll-to-pixels: true;
+            content-height: column.preferred-height;
+
+            column := VerticalLayout {
+                width: parent.width;
+                height: self.preferred-height;
+                padding-left: root.side;
+                padding-right: root.side;
+                padding-top: Theme.unit * 2;
+                padding-bottom: Theme.unit * 6;
+                spacing: Theme.unit * 6;
+                alignment: start;
+                @children
+            }
+        }
+    }
+}
+
+// One group of settings: a card with a title, its controls under it.
+export component SettingsCard inherits AnimatedCard {
+    in property <string> title;
+
+    VerticalLayout {
+        padding: Theme.unit * 4;
+        spacing: Theme.unit * 3;
+        if root.title != "": SectionTitle { text: root.title; }
+        @children
+    }
+}
+
+// A setting of one of two: what it is about and a switch with both parts named, equal and as wide as the longer name.
+// One that is only on or off is a CheckBox.
+export component SettingsChoice inherits HorizontalLayout {
+    in property <string> text;
+    // The "off" part, then the "on" part.
+    in property <string> first;
+    in property <string> second;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback toggled();
+
+    spacing: Theme.unit * 3;
+    alignment: start;
+    if root.text != "": Text {
+        text: root.text;
+        vertical-alignment: center;
+        color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+    }
+    Rectangle {
+        width: switch.width;
+        height: switch.height;
+        first-name := Text { visible: false; text: root.first; font-size: Theme.font-size; }
+        second-name := Text { visible: false; text: root.second; font-size: Theme.font-size; }
+        switch := Toggle {
+            segment-width: max(Theme.control-height * 2, first-name.preferred-width + Theme.unit * 6, second-name.preferred-width + Theme.unit * 6);
+            items: [{ text: root.first }, { text: root.second }];
+            on: root.on;
+            enabled: root.enabled;
+            toggled => { root.toggled(); }
+        }
+    }
+}
+
+// An explanation under a setting, muted and wrapped.
+export component SettingsNote inherits Text {
+    color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+    font-size: Theme.font-size;
+    vertical-alignment: center;
+    wrap: word-wrap;
+}

@@ -1,0 +1,759 @@
+import { Theme, Motion } from "../core/ui/theme.slint";
+import { Icons } from "../core/ui/icons.slint";
+import { Icon } from "../core/ui/components/icon.slint";
+import { Tooltip } from "../core/ui/components/tooltip.slint";
+import { Segment } from "../core/ui/components/segmented.slint";
+
+// What sits on the video is light in both themes: it is read against the picture, not against the window.
+export global OnVideo {
+    out property <color> ink: #ffffff;
+    out property <color> muted: #ffffffb3;
+    out property <color> hover: #ffffff26;
+    out property <color> pressed: #ffffff40;
+    out property <color> track: #ffffff40;
+    // One transparent black under everything that floats: the list of the folder, the edit, the menus.
+    out property <color> plate: #00000080;
+    out property <color> plate-hover: #000000a6;
+    // The faint darkening at the edge under the controls: no card, the video stays seen through it.
+    out property <brush> bottom-shade: @linear-gradient(0deg, #000000a6 0%, #00000059 45%, #00000000 100%);
+    out property <brush> top-shade: @linear-gradient(180deg, #0000008c 0%, #00000047 45%, #00000000 100%);
+}
+
+// Where the mouse is, in the window's coordinates (from the Rust side): what is on top of an element takes its
+// `has-hover` away, so a panel that must stay while the mouse is anywhere over it asks here.
+export global Pointer {
+    in property <length> x: -1000px;
+    in property <length> y: -1000px;
+
+    public pure function over(left: length, top: length, width: length, height: length) -> bool {
+        return root.x >= left && root.x < left + width && root.y >= top && root.y < top + height;
+    }
+}
+
+// Something that opens under the mouse and stays a moment after it left, so the mouse has time to come back.
+export component HoverHold {
+    in property <bool> wanted;
+    in property <duration> hold: 225ms;
+    out property <bool> held;
+    width: 0px;
+    height: 0px;
+    changed wanted => {
+        if root.wanted { root.held = true; }
+    }
+    Timer {
+        interval: root.hold;
+        running: root.held && !root.wanted;
+        triggered => { root.held = false; }
+    }
+}
+
+// The dark transparent card over the video.
+export component VideoPlate inherits Rectangle {
+    border-radius: Theme.radius;
+    background: OnVideo.plate;
+    // Clicks on the card don't reach the video under it.
+    TouchArea { }
+}
+
+// A round button of the player: a light icon, a light circle under the mouse, a tooltip.
+export component VideoButton {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    // A dark circle under the icon even without the mouse (the window buttons in the corner).
+    in property <bool> backed;
+    in property <bool> danger-hover;
+    in property <length> size: Theme.control-height;
+    in property <length> icon-size: Theme.icon-size;
+    out property <bool> has-hover: touch.has-hover;
+    callback clicked;
+
+    width: root.size;
+    height: root.size;
+    opacity: root.enabled ? 1 : 0.4;
+
+    function update-tooltip() {
+        if touch.has-hover && root.label != "" {
+            Tooltip.text = root.label;
+            Tooltip.x = root.absolute-position.x + root.width / 2;
+            Tooltip.y = root.absolute-position.y + root.height / 2;
+            Tooltip.shown = true;
+        }
+    }
+    changed label => { root.update-tooltip(); }
+
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.danger-hover && touch.has-hover ? Theme.danger : root.backed ? (touch.has-hover ? OnVideo.plate-hover : OnVideo.plate) : touch.pressed ? OnVideo.pressed : touch.has-hover || root.active ? OnVideo.hover : transparent;
+        animate background { duration: Theme.anim; easing: Motion.easing; }
+    }
+    Icon {
+        width: root.icon-size;
+        height: root.icon-size;
+        source: root.icon;
+        colorize: root.active ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : OnVideo.ink;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        changed has-hover => {
+            if self.has-hover { root.update-tooltip(); } else if root.label != "" { Tooltip.shown = false; }
+        }
+        clicked => { root.clicked(); }
+    }
+}
+
+// The gear of the player's header: it turns under the mouse as the gears of the other windows do.
+export component VideoGear {
+    callback clicked;
+    width: button.width;
+    height: button.height;
+    property <float> target;
+    property <float> shown: root.target;
+    animate shown { duration: Theme.gear-ms; easing: Motion.gear-easing; }
+    property <bool> hovered: button.has-hover;
+    changed hovered => {
+        if root.hovered && root.shown == root.target { root.target += Theme.gear-turn; }
+    }
+    button := VideoButton {
+        icon: Icons.settings-turned(root.shown * 1deg);
+        clicked => { root.clicked(); }
+    }
+}
+
+// A button with a word (or, `compact`, only with its icon): the actions in the top right corner, the frame size.
+export component VideoPill {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> label;
+    in property <bool> primary;
+    // It opens a list.
+    in property <bool> opens;
+    in property <bool> compact;
+    in property <bool> backed: true;
+    in property <bool> enabled: true;
+    out property <bool> has-hover: touch.has-hover;
+    callback clicked;
+
+    height: Theme.control-height;
+    width: root.compact ? Theme.control-height : row.preferred-width;
+    opacity: root.enabled ? 1 : 0.4;
+    property <color> ink: root.primary ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y) : OnVideo.ink;
+
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.primary ? (touch.has-hover ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y).brighter(12%) : Theme.accent-at(self.absolute-position.x, self.absolute-position.y))
+            : root.backed ? (touch.has-hover ? OnVideo.plate-hover : OnVideo.plate) : touch.has-hover ? OnVideo.pressed : OnVideo.hover;
+        animate background { duration: Theme.anim; easing: Motion.easing; }
+    }
+    if root.compact: Icon {
+        source: root.icon;
+        colorize: root.ink;
+    }
+    row := HorizontalLayout {
+        visible: !root.compact;
+        padding-left: Theme.unit * 3;
+        padding-right: Theme.unit * (root.opens ? 2 : 4);
+        spacing: Theme.unit * 1.5;
+        if root.icon.width > 0: Icon {
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+            colorize: root.ink;
+        }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-weight: 600;
+            color: root.ink;
+        }
+        if root.opens: Icon {
+            y: (parent.height - self.height) / 2;
+            width: Theme.icon-size * 0.9;
+            source: Icons.chevron-down;
+            colorize: root.ink;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        changed has-hover => {
+            let tip = root.label != "" ? root.label : root.compact ? root.text : "";
+            if self.has-hover && tip != "" {
+                Tooltip.text = tip;
+                Tooltip.x = root.absolute-position.x + root.width / 2;
+                Tooltip.y = root.absolute-position.y + root.height / 2;
+                Tooltip.shown = true;
+            } else if tip != "" {
+                Tooltip.shown = false;
+            }
+        }
+        clicked => { root.clicked(); }
+    }
+}
+
+// A row of parts, one of them chosen (the light twin of Core's `Segmented`).
+export component VideoSegments {
+    in property <[Segment]> items;
+    in property <int> selected;
+    in property <length> segment-width: Theme.control-height;
+    in property <bool> enabled: true;
+    // The name of a part shows over the row: under it there is something to look at. The chosen part has none.
+    in property <bool> tips-above;
+    callback picked(int);
+
+    width: root.segment-width * root.items.length;
+    height: Theme.control-height;
+    opacity: root.enabled ? 1 : 0.4;
+
+    Rectangle {
+        border-radius: self.height / 2;
+        background: OnVideo.hover;
+    }
+    Rectangle {
+        x: root.selected * root.segment-width;
+        width: root.segment-width;
+        border-radius: self.height / 2;
+        background: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+        animate x { duration: Theme.anim; easing: Motion.easing; }
+    }
+    for item[index] in root.items: Rectangle {
+        x: index * root.segment-width;
+        width: root.segment-width;
+        if item.icon.width > 0: Icon {
+            source: item.icon;
+            colorize: index == root.selected ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y) : OnVideo.ink;
+        }
+        if item.text != "": Text {
+            text: item.text;
+            font-size: Theme.font-size * 0.93;
+            font-weight: index == root.selected ? 600 : 400;
+            color: index == root.selected ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y) : OnVideo.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            changed has-hover => {
+                if self.has-hover {
+                    Tooltip.text = item.tip;
+                    Tooltip.x = self.absolute-position.x + self.width / 2;
+                    // The bubble comes 5 units under the place it is given and is about 8 units high.
+                    Tooltip.y = self.absolute-position.y + (root.tips-above ? -Theme.unit * 14 : self.height / 2);
+                    Tooltip.shown = item.tip != "" && !(root.tips-above && index == root.selected);
+                } else if Tooltip.text == item.tip {
+                    Tooltip.shown = false;
+                }
+            }
+            clicked => {
+                if root.tips-above { Tooltip.shown = false; }
+                if index != root.selected { root.picked(index); }
+            }
+        }
+    }
+}
+
+// A small field on a dark plate: a number, a name.
+export component VideoField {
+    in-out property <string> text;
+    in property <string> suffix;
+    in property <string> placeholder;
+    // It takes the keyboard as soon as it appears, all of it selected.
+    in property <bool> eager;
+    out property <bool> has-focus: input.has-focus;
+    callback accepted(string);
+    callback cancelled;
+
+    height: Theme.control-height;
+    forward-focus: input;
+
+    Rectangle {
+        border-radius: Theme.radius-small;
+        background: OnVideo.hover;
+        border-width: Theme.hairline;
+        border-color: input.has-focus ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : transparent;
+        animate border-color { duration: Theme.anim; easing: Motion.easing; }
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+    HorizontalLayout {
+        padding-left: Theme.unit * 2;
+        padding-right: Theme.unit * 2;
+        spacing: Theme.unit;
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            clip: true;
+            if root.text == "" && root.placeholder != "": Text {
+                x: 0;
+                text: root.placeholder;
+                vertical-alignment: center;
+                color: OnVideo.muted;
+            }
+            input := TextInput {
+                text <=> root.text;
+                single-line: true;
+                vertical-alignment: center;
+                color: OnVideo.ink;
+                selection-background-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y).with-alpha(0.4);
+                selection-foreground-color: OnVideo.ink;
+                accepted => { root.accepted(self.text); }
+                key-pressed(event) => {
+                    if event.text == Key.Escape {
+                        root.cancelled();
+                        return accept;
+                    }
+                    reject
+                }
+                changed has-focus => {
+                    if !self.has-focus && !root.eager { root.accepted(self.text); }
+                }
+                init => {
+                    if root.eager {
+                        self.focus();
+                        self.select-all();
+                    }
+                }
+            }
+        }
+        if root.suffix != "": Text {
+            text: root.suffix;
+            vertical-alignment: center;
+            color: OnVideo.muted;
+        }
+    }
+}
+
+// Something is being loaded: a ring of dots with a light running round it.
+export component Spinner {
+    in property <length> size: Theme.control-height * 1.5;
+    width: root.size;
+    height: root.size;
+    property <float> turn: animation-tick() / 900ms;
+    for dot in 8: Rectangle {
+        width: root.size * 0.13;
+        height: self.width;
+        border-radius: self.width / 2;
+        x: root.size / 2 + cos(dot * 45deg) * root.size * 0.4 - self.width / 2;
+        y: root.size / 2 + sin(dot * 45deg) * root.size * 0.4 - self.height / 2;
+        background: OnVideo.ink;
+        opacity: 1 - 0.85 * mod(root.turn + (8 - dot) / 8, 1);
+    }
+}
+
+// A light track over the video with the accent part played; the knob shows under the mouse.
+export component VideoSlider {
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in-out property <float> value;
+    in property <length> track: Theme.unit;
+    // The knob is always there (settings), not only under the mouse (the player).
+    in property <bool> knob-shown;
+    // Where the colored part starts (a slider with its zero in the middle).
+    in property <float> origin: root.minimum;
+    // The value comes from outside only: the slider tells where it was dragged and doesn't change it itself.
+    in property <bool> controlled;
+    // Nothing of it counts now (the sound is off): the colored part runs back to the start.
+    in property <bool> emptied;
+    // A double click puts back `reset-value`.
+    in property <bool> resettable;
+    in property <float> reset-value: root.origin;
+    out property <bool> has-hover: touch.has-hover;
+    out property <bool> pressed: touch.pressed;
+    out property <float> hover-value: root.minimum + (root.maximum - root.minimum) * clamp(touch.mouse-x / max(1px, root.width), 0, 1);
+    out property <length> hover-x: clamp(touch.mouse-x, 0, root.width);
+    callback changed(float);
+    callback released(float);
+
+    height: Theme.control-height * 0.75;
+    property <float> zero: clamp((root.origin - root.minimum) / max(0.0001, root.maximum - root.minimum), 0, 1);
+    property <float> full: root.emptied ? 0 : 1;
+    animate full { duration: Theme.anim * 1.5; easing: Motion.easing; }
+    property <float> fraction: root.zero
+        + (clamp((root.value - root.minimum) / max(0.0001, root.maximum - root.minimum), 0, 1) - root.zero) * root.full;
+    property <length> line: touch.has-hover || touch.pressed ? root.track * 1.6 : root.track;
+    animate line { duration: Theme.anim; easing: Motion.easing; }
+
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: root.line;
+        border-radius: self.height / 2;
+        background: OnVideo.track;
+    }
+    // Where the mouse would go: a lighter part up to it.
+    if touch.has-hover: Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: root.hover-x;
+        height: root.line;
+        border-radius: self.height / 2;
+        background: OnVideo.hover;
+    }
+    Rectangle {
+        x: root.width * min(root.zero, root.fraction);
+        y: (parent.height - self.height) / 2;
+        width: root.zero > 0 ? root.width * abs(root.fraction - root.zero) : max(root.line * root.full, root.width * root.fraction);
+        height: root.line;
+        border-radius: self.height / 2;
+        background: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+    }
+    Rectangle {
+        property <length> knob: root.knob-shown || touch.has-hover || touch.pressed ? Theme.unit * 3.5 : 0px;
+        animate knob { duration: Theme.anim; easing: Motion.easing; }
+        x: clamp(root.width * root.fraction - self.width / 2, 0px, root.width - self.width);
+        y: (parent.height - self.height) / 2;
+        width: self.knob;
+        height: self.knob;
+        border-radius: self.width / 2;
+        background: OnVideo.ink;
+        drop-shadow-blur: Theme.unit * 2;
+        drop-shadow-color: #00000066;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        property <float> last;
+        function set(next: float) {
+            self.last = next;
+            if next != root.value {
+                if !root.controlled { root.value = next; }
+                root.changed(next);
+            }
+        }
+        function set-from(x: length) {
+            self.set(root.minimum + (root.maximum - root.minimum) * clamp(x / max(1px, root.width), 0, 1));
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down { self.set-from(self.mouse-x); }
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.up { root.released(self.last); }
+        }
+        double-clicked => {
+            if root.resettable {
+                self.set(root.reset-value);
+                root.released(root.reset-value);
+            }
+        }
+        moved => {
+            if self.pressed { self.set-from(self.mouse-x); }
+        }
+    }
+}
+
+// The sound: only its icon, until the mouse comes to it; then the slider slides out to the right of it and stays while
+// the mouse is over either of them (and a moment longer, to be reached).
+export component VolumeControl {
+    in property <bool> muted;
+    in-out property <float> volume: 100;
+    callback mute();
+    callback volume-changed(float);
+
+    out property <bool> open: hold.held;
+    property <length> slider-width: Theme.control-height * 2.6;
+    property <length> out-by: hold.held ? root.slider-width + Theme.unit * 3 : 0px;
+    animate out-by { duration: Theme.anim * 1.5; easing: Motion.easing; }
+
+    width: button.width + root.out-by;
+    height: Theme.control-height;
+
+    hold := HoverHold {
+        wanted: slider.pressed || Pointer.over(root.absolute-position.x - Theme.unit * 2, root.absolute-position.y - Theme.unit * 2,
+            root.width + Theme.unit * 4, root.height + Theme.unit * 4);
+    }
+    Rectangle {
+        x: button.width;
+        width: root.out-by;
+        clip: true;
+        opacity: root.out-by / (root.slider-width + Theme.unit * 3);
+        slider := VideoSlider {
+            x: parent.width - self.width - Theme.unit * 2;
+            y: (parent.height - self.height) / 2;
+            width: root.slider-width;
+            maximum: 100;
+            emptied: root.muted;
+            value <=> root.volume;
+            changed(value) => { root.volume-changed(value); }
+        }
+    }
+    button := VideoButton {
+        x: 0px;
+        icon: root.muted || root.volume <= 0 ? Icons.volume-x : Icons.volume-2;
+        label: root.muted ? "Включить звук (M)" : "Выключить звук (M)";
+        clicked => { root.mute(); }
+    }
+}
+
+component TimeCell inherits Text {
+    in property <length> least;
+    width: max(self.least, self.preferred-width);
+    color: OnVideo.ink;
+    font-weight: 600;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}
+
+// «1:05 / 12:30» that stays as wide as it is for the whole video: every digit of the part that runs has a place of its
+// own, as wide as the widest one.
+export component TimeText {
+    in property <float> position;
+    in property <float> duration;
+    // The time left instead of the time passed.
+    in property <bool> remaining;
+
+    width: row.preferred-width;
+
+    property <length> digit: max(d0.preferred-width, d2.preferred-width, d4.preferred-width, d6.preferred-width, d8.preferred-width, d9.preferred-width);
+    d0 := Text { visible: false; text: "0"; font-weight: 600; }
+    d2 := Text { visible: false; text: "2"; font-weight: 600; }
+    d4 := Text { visible: false; text: "4"; font-weight: 600; }
+    d6 := Text { visible: false; text: "6"; font-weight: 600; }
+    d8 := Text { visible: false; text: "8"; font-weight: 600; }
+    d9 := Text { visible: false; text: "9"; font-weight: 600; }
+
+    property <float> whole: floor(max(0, root.remaining ? root.duration - root.position : root.position));
+    property <float> hours: floor(root.whole / 3600);
+    property <float> minutes: floor(mod(root.whole, 3600) / 60);
+    property <float> seconds: mod(root.whole, 60);
+    property <bool> with-hours: root.duration >= 3600;
+    property <bool> with-tens: root.duration >= 600;
+
+    pure function clock(seconds: float) -> string {
+        let whole = floor(max(0, seconds));
+        let hours = floor(whole / 3600);
+        let minutes = floor(mod(whole, 3600) / 60);
+        let rest = mod(whole, 60);
+        return (hours > 0 ? hours + ":" + (minutes < 10 ? "0" : "") : "") + minutes + ":" + (rest < 10 ? "0" : "") + rest;
+    }
+
+    row := HorizontalLayout {
+        height: root.height;
+        // The sign stands right before the first digit, whichever place that is.
+        property <bool> tens-empty: !root.with-hours && root.with-tens && root.minutes < 10;
+        property <bool> hours-empty: root.with-hours && root.hours < 1;
+        if root.remaining: TimeCell { least: root.digit; text: row.tens-empty || row.hours-empty ? "" : "−"; }
+        if root.with-hours: TimeCell { least: root.digit; text: row.hours-empty ? (root.remaining ? "−" : "") : root.hours; }
+        if root.with-hours: TimeCell { text: ":"; opacity: row.hours-empty ? 0 : 1; }
+        if root.with-hours || root.with-tens: TimeCell {
+            least: root.digit;
+            text: row.tens-empty || (row.hours-empty && root.minutes < 10) ? (row.tens-empty && root.remaining ? "−" : "") : floor(root.minutes / 10);
+        }
+        TimeCell { least: root.digit; text: mod(root.minutes, 10); }
+        TimeCell { text: ":"; }
+        TimeCell { least: root.digit; text: floor(root.seconds / 10); }
+        TimeCell { least: root.digit; text: mod(root.seconds, 10); }
+        TimeCell { text: " / " + root.clock(root.duration); }
+    }
+}
+
+// What a click on the video did: the sign of it comes up in the middle, grows and fades.
+export component PlayPulse {
+    property <bool> shown;
+    property <bool> playing;
+    property <duration> started;
+    property <duration> length: 520ms;
+    width: Theme.control-height * 4;
+    height: self.width;
+
+    public function show(playing: bool) {
+        root.playing = playing;
+        root.started = animation-tick();
+        root.shown = true;
+    }
+
+    Timer {
+        interval: 60ms;
+        running: root.shown;
+        triggered => {
+            if animation-tick() - root.started >= root.length { root.shown = false; }
+        }
+    }
+    if root.shown: Rectangle {
+        property <float> at: clamp((animation-tick() - root.started) / root.length, 0, 1);
+        // Quick at first, then it slows down.
+        property <float> grown: 1 - (1 - self.at) * (1 - self.at) * (1 - self.at);
+        property <length> size: root.width * (0.4 + 0.5 * self.grown);
+        opacity: 1 - self.at * self.at;
+        // Without a plate: a shade of its own keeps it seen on a light frame.
+        for layer in 2: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2 + (1 - layer) * Theme.unit * 0.75;
+            width: parent.size;
+            height: self.width;
+            source: root.playing ? Icons.play : Icons.pause;
+            colorize: layer == 0 ? #00000066 : OnVideo.ink;
+        }
+    }
+}
+
+// The player's controls, without a card under them. Always on one line: to the start, play, the sound, the seek bar, its time. The
+// rest (the list of the folder, the edit, the menu, full screen) stands after them, and in a narrow window above them,
+// at the right.
+export component ControlBar {
+    in property <bool> playing;
+    in property <bool> muted;
+    in-out property <float> volume: 100;
+    in property <float> duration: 1;
+    in-out property <float> position;
+    in-out property <bool> show-remaining;
+    // The list of the folder opens with ☰ (the setting), not at the right edge.
+    in property <bool> list-button;
+    in property <bool> list-open;
+    in property <bool> menu-open;
+    in property <bool> full-screen;
+    out property <bool> scrubbing: seek.pressed;
+    out property <bool> seek-hover: seek.has-hover;
+    out property <float> seek-hover-value: seek.hover-value;
+    // Where the mouse is over the seek bar, in this bar's coordinates.
+    out property <length> seek-hover-x: seek.x + seek.hover-x;
+    out property <length> seek-y: seek.y;
+    callback rewind();
+    callback toggle-play();
+    callback mute();
+    callback volume-changed(float);
+    callback seek(float, bool);
+    callback toggle-list();
+    // The right edge of the menu's button, for the place of the menu.
+    callback toggle-menu(length);
+    callback toggle-editor();
+    callback toggle-full-screen();
+
+    property <bool> narrow: root.width < Theme.control-height * 18;
+    property <length> gap: Theme.unit;
+    property <length> button: Theme.control-height;
+    property <length> main-y: root.narrow ? root.button + root.gap : 0px;
+    property <length> right-width: (root.button + root.gap) * (root.list-button ? 4 : 3) - root.gap;
+
+    height: root.narrow ? root.button * 2 + root.gap : root.button;
+
+    // ---- To the start, play, the sound, the seek bar, the time ----
+    rewind := VideoButton {
+        x: 0px;
+        y: root.main-y;
+        icon: Icons.skip-back;
+        label: "В начало";
+        clicked => { root.rewind(); }
+    }
+    play := VideoButton {
+        x: rewind.width + root.gap;
+        y: root.main-y;
+        icon: root.playing ? Icons.pause : Icons.play;
+        label: root.playing ? "Пауза (Пробел)" : "Играть (Пробел)";
+        clicked => { root.toggle-play(); }
+    }
+    volume := VolumeControl {
+        x: play.x + play.width + root.gap;
+        y: root.main-y;
+        muted: root.muted;
+        volume <=> root.volume;
+        mute => { root.mute(); }
+        volume-changed(value) => { root.volume-changed(value); }
+    }
+    seek := VideoSlider {
+        x: volume.x + volume.width + Theme.unit * 2;
+        y: root.main-y + (root.button - self.height) / 2;
+        width: max(Theme.control-height, time.x - Theme.unit * 3 - self.x);
+        maximum: max(0.01, root.duration);
+        value <=> root.position;
+        changed(value) => { root.seek(value, false); }
+        released(value) => { root.seek(value, true); }
+    }
+    time := TimeText {
+        x: (root.narrow ? root.width - Theme.unit * 2 : right.x - Theme.unit * 3) - self.width;
+        y: root.main-y;
+        height: root.button;
+        position: root.position;
+        duration: root.duration;
+        remaining: root.show-remaining;
+    }
+    TouchArea {
+        x: time.x;
+        y: time.y;
+        width: time.width;
+        height: time.height;
+        mouse-cursor: pointer;
+        clicked => { root.show-remaining = !root.show-remaining; }
+    }
+
+    // ---- The rest ----
+    right := Rectangle {
+        x: root.width - self.width;
+        y: 0px;
+        width: root.right-width;
+        height: root.button;
+        property <length> after-list: root.list-button ? root.button + root.gap : 0px;
+        if root.list-button: VideoButton {
+            x: 0px;
+            icon: Icons.list-video;
+            active: root.list-open;
+            label: "Видео в папке";
+            clicked => { root.toggle-list(); }
+        }
+        VideoButton {
+            x: parent.after-list;
+            icon: Icons.scissors;
+            label: "Монтаж (E)";
+            clicked => { root.toggle-editor(); }
+        }
+        VideoButton {
+            x: root.button + root.gap + parent.after-list;
+            icon: Icons.ellipsis;
+            active: root.menu-open;
+            clicked => { root.toggle-menu(self.absolute-position.x + self.width); }
+        }
+        VideoButton {
+            x: (root.button + root.gap) * 2 + parent.after-list;
+            icon: root.full-screen ? Icons.minimize-2 : Icons.maximize;
+            label: root.full-screen ? "Обычный размер (F)" : "Во весь экран (F)";
+            clicked => { root.toggle-full-screen(); }
+        }
+    }
+}
+
+// The time and, when the frames are ready, the picture of the place under the mouse, over the seek bar.
+export component SeekPreview {
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <string> time;
+    in property <float> ratio: 16 / 9;
+
+    // A tall video gets a tall picture, not a huge one.
+    property <length> picture-width: root.ratio >= 1 ? Theme.control-height * 4.5 : Theme.control-height * 4.5 * max(0.4, root.ratio);
+    width: root.has-picture ? max(self.picture-width, label.preferred-width + Theme.unit * 5) : label.preferred-width + Theme.unit * 5;
+    height: (root.has-picture ? self.picture-width / max(0.2, root.ratio) + Theme.unit : 0px) + Theme.control-height * 0.8;
+
+    if root.has-picture: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: 0;
+        width: root.picture-width;
+        height: root.picture-width / max(0.2, root.ratio);
+        border-radius: Theme.radius-small;
+        border-width: Theme.hairline * 2;
+        border-color: OnVideo.ink;
+        background: #000000;
+        clip: true;
+        drop-shadow-blur: Theme.unit * 4;
+        drop-shadow-color: #00000080;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.picture;
+            image-fit: cover;
+        }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height;
+        width: label.preferred-width + Theme.unit * 5;
+        height: Theme.control-height * 0.8;
+        border-radius: self.height / 2;
+        background: OnVideo.plate;
+        label := Text {
+            text: root.time;
+            color: OnVideo.ink;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}

@@ -1,0 +1,102 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Icon } from "icon.slint";
+import { ButtonKeys } from "button.slint";
+
+// One row of the side menu, a context menu or a dropdown list.
+export component MenuRow {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> label-font;
+    in property <string> trailing;
+    // A small icon right before the text, e.g. a lock.
+    in property <image> mark;
+    in property <bool> checked;
+    // Lists with check marks keep the space for the mark, so the text doesn't jump.
+    in property <bool> check-space;
+    in property <bool> submenu;
+    in property <bool> danger;
+    // Side menu: the current page. Its background is the sliding pill drawn by the side menu.
+    in property <bool> selected;
+    // Keeps the hover look, e.g. while its submenu is open.
+    in property <bool> highlighted;
+    // On a dark see-through plate over a video or a picture: light in both themes.
+    in property <bool> glass;
+    in property <bool> enabled: true;
+    out property <bool> has-hover: touch.has-hover;
+    callback clicked;
+
+    height: Theme.control-height;
+
+    Rectangle {
+        border-radius: Theme.radius-small;
+        border-width: keys.has-focus ? Theme.hairline : 0px;
+        border-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+        background: (touch.has-hover || root.highlighted) && !root.selected ? root.glass ? #ffffff26 : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover) : transparent;
+        animate background { duration: Theme.anim; easing: Motion.easing; }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.unit * 3;
+        padding-right: Theme.unit * 2;
+        spacing: Theme.unit * 3;
+        if root.icon.width > 0: Icon {
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+            colorize: root.danger ? Theme.danger : root.selected ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : root.glass ? #ffffff : touch.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+            animate colorize { duration: Theme.anim; easing: Motion.easing; }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: Theme.unit * 1.5;
+            if root.mark.width > 0: Icon {
+                y: (parent.height - self.height) / 2;
+                width: Theme.icon-size * 0.8;
+                height: self.width;
+                source: root.mark;
+                colorize: root.glass ? #ffffffb3 : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.text;
+                font-family: root.label-font;
+                color: root.danger ? Theme.danger : root.glass ? #ffffff : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+                font-size: Theme.font-size;
+                font-weight: root.selected ? 600 : 400;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if root.trailing != "": Text {
+            text: root.trailing;
+            color: root.glass ? #ffffffb3 : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+        }
+        if root.check-space || root.checked: Icon {
+            y: (parent.height - self.height) / 2;
+            source: Icons.check;
+            colorize: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+            opacity: root.checked ? 1 : 0;
+        }
+        if root.submenu: Icon {
+            y: (parent.height - self.height) / 2;
+            source: Icons.chevron-right;
+            colorize: root.glass ? #ffffffb3 : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    keys := ButtonKeys {
+        activated => { root.clicked(); }
+    }
+}

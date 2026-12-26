@@ -1,0 +1,111 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icon } from "icon.slint";
+import { ButtonKeys } from "button.slint";
+import { Tooltip } from "tooltip.slint";
+
+export struct Segment {
+    icon: image,
+    text: string,
+    // Tooltip of the part (icon-only parts should have one).
+    tip: string,
+}
+
+// A row of equal parts, one of them chosen. The highlight slides to the chosen part.
+// `toggle`: a switch of two states — a press anywhere on it asks for the other part (`changed`), and `selected`
+// is left to the owner's binding (it shows the state, e.g. Theme.dark).
+export component Segmented {
+    in property <[Segment]> items;
+    in-out property <int> selected;
+    in property <length> segment-width: Theme.control-height;
+    in property <length> control-height: Theme.control-height;
+    in property <length> icon-size: Theme.icon-size;
+    in property <bool> toggle;
+    in property <bool> enabled: true;
+    // Color of the chosen part's icon.
+    in property <color> selected-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+    callback changed(index: int);
+
+    width: root.segment-width * root.items.length + Theme.unit * 2;
+    height: root.control-height;
+    opacity: root.enabled ? 1 : 0.5;
+
+    function choose(index: int) {
+        if root.toggle {
+            root.changed(index);
+        } else if root.selected != index {
+            root.selected = index;
+            root.changed(index);
+        }
+    }
+
+    // A "pill": fully rounded, no frame.
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: keys.has-focus ? Theme.hairline : 0px;
+        border-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+        background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+    }
+
+    Rectangle {
+        property <length> animated-x: Theme.unit + root.selected * root.segment-width;
+        x: Motion.position(self.animated-x, root.absolute-position.x);
+        y: Theme.unit / 2;
+        width: root.segment-width;
+        height: parent.height - Theme.unit;
+        border-radius: self.height / 2;
+        background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active : Theme.color.surface-active);
+        animate animated-x { duration: Theme.anim; easing: Motion.easing; }
+    }
+
+    for item[index] in root.items: Rectangle {
+        x: Theme.unit + index * root.segment-width;
+        width: root.segment-width;
+        if item.icon.width > 0: Icon {
+            width: root.icon-size;
+            height: root.icon-size;
+            source: item.icon;
+            colorize: root.selected == index ? root.selected-color : touch.has-hover || (root.toggle && whole.has-hover) ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+            animate colorize { duration: Theme.anim; easing: Motion.easing; }
+        }
+        if item.text != "": Text {
+            text: item.text;
+            color: root.selected == index ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+            font-size: Theme.font-size;
+            font-weight: 400;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        touch := TouchArea {
+            enabled: root.enabled && !root.toggle;
+            mouse-cursor: pointer;
+            changed has-hover => {
+                if self.has-hover && item.tip != "" {
+                    Tooltip.text = item.tip;
+                    Tooltip.x = self.absolute-position.x + self.width / 2;
+                    Tooltip.y = self.absolute-position.y + self.height / 2;
+                    Tooltip.shown = true;
+                } else if !self.has-hover && item.tip != "" && Tooltip.text == item.tip {
+                    Tooltip.shown = false;
+                }
+            }
+            clicked => {
+                root.choose(index);
+            }
+        }
+    }
+
+    // A switch: the whole pill is one button.
+    whole := TouchArea {
+        enabled: root.enabled && root.toggle;
+        mouse-cursor: pointer;
+        clicked => {
+            root.choose(mod(root.selected + 1, max(1, root.items.length)));
+        }
+    }
+
+    keys := ButtonKeys {
+        enabled: root.enabled && root.items.length > 1;
+        activated => { root.choose(mod(root.selected + 1, root.items.length)); }
+    }
+}

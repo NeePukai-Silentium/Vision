@@ -1,0 +1,56 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Icon } from "icon.slint";
+
+export component CheckBox {
+    in property <string> text;
+    in-out property <bool> checked;
+    // Round mark, for picking one of several (radio button).
+    in property <bool> round;
+    callback toggled(checked: bool);
+    out property <bool> has-hover: touch.has-hover;
+
+    property <length> box: Theme.icon-size + Theme.unit;
+
+    height: Theme.control-height;
+
+    HorizontalLayout {
+        spacing: Theme.unit * 2;
+        alignment: start;
+        Rectangle {
+            width: root.box;
+            height: root.box;
+            y: (parent.height - self.height) / 2;
+            border-radius: root.round ? self.width / 2 : Theme.radius-small;
+            background: root.checked ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+            border-width: root.checked ? 0 : Theme.hairline;
+            border-color: touch.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+            animate background { duration: Theme.anim; easing: Motion.easing; }
+            Icon {
+                width: Theme.icon-size * 0.75;
+                height: self.width;
+                source: Icons.check;
+                colorize: Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y);
+                opacity: root.checked ? 1 : 0;
+                animate opacity { duration: Theme.anim; easing: Motion.easing; }
+            }
+        }
+
+        if root.text != "": Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = root.round || !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}

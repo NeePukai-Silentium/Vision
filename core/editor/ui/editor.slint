@@ -1,0 +1,1273 @@
+import { Theme, Palette, Accent, Motion } from "../../ui/theme.slint";
+import { Icons } from "../../ui/icons.slint";
+import { HintArea } from "../../ui/components/hint.slint";
+import { Icon } from "../../ui/components/icon.slint";
+import { IconButton } from "../../ui/components/icon-button.slint";
+import { MutedText } from "../../ui/components/label.slint";
+import { Toast } from "../../ui/components/toast.slint";
+import { TooltipLayer } from "../../ui/components/tooltip.slint";
+import { AppHeader } from "../../ui/app-header.slint";
+import { HScrollArea } from "../../ui/components/scroll-area.slint";
+import { WindowFrame } from "../../ui/window-frame.slint";
+import { Button, ButtonKind } from "../../ui/components/button.slint";
+import { Slider, LabeledSlider } from "../../ui/components/slider.slint";
+import { Segmented, Segment } from "../../ui/components/segmented.slint";
+import { LineEdit } from "../../ui/components/line-edit.slint";
+import { Dialog } from "../../ui/components/dialog.slint";
+import { ChoiceDropdown } from "../../ui/components/dropdown.slint";
+import { CheckBox } from "../../ui/components/checkbox.slint";
+
+export { Theme, Palette, Accent }
+export { LabeledSlider }
+
+export enum EditAction { left, right, horizontal, vertical, undo, redo, reset-crop, reset-color, reset-all }
+
+export struct TextBox { x: float, y: float, width: float, height: float, selected: bool }
+export struct FilterThumb { name: string, picture: image }
+export struct SliderInfo { label: string, value: float, minimum: float }
+
+component Swatch inherits Rectangle {
+    in property <color> fill;
+    in property <bool> chosen;
+    callback clicked;
+    width: Theme.control-height * 0.8;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: root.fill;
+    border-width: root.chosen ? Theme.hairline * 3 : Theme.hairline;
+    border-color: root.chosen ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// One cell of the 3 × 3 anchor grid or one of the arrows around it.
+component AnchorCell inherits Rectangle {
+    in property <bool> chosen;
+    in property <string> glyph;
+    callback clicked;
+    width: Theme.control-height * 0.85;
+    height: self.width;
+    border-radius: Theme.radius-small;
+    background: root.chosen ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y)
+        : touch.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover)
+        : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active : Theme.color.surface-active);
+    Text {
+        text: root.glyph;
+        color: root.chosen ? Theme.accent-text : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: Theme.font-size * 0.9;
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// The picture with zoom and pan. Comparison: `curtain` shows one picture, «before» on the left of a line that is
+// dragged across it and «after» on the right; otherwise two halves show «before» and «after» at the same place.
+// Either way zooming or dragging moves both.
+export component Canvas inherits Rectangle {
+    in property <image> picture;
+    in property <image> before;
+    in property <image> after;
+    in property <bool> compare;
+    in property <bool> curtain;
+    in property <string> before-label;
+    in property <string> after-label;
+    in property <bool> busy;
+    // Where the line of the curtain is, as a part of the canvas width.
+    in-out property <float> split: 0.5;
+    // 1 — the whole picture fits; 2 — twice as big, and so on.
+    in-out property <float> zoom: 1;
+    // The point of the picture in the middle of the view, as fractions of the picture.
+    in-out property <float> center-x: 0.5;
+    in-out property <float> center-y: 0.5;
+    // How wide the picture really is, when the one shown is a smaller copy of it.
+    in property <int> full-width;
+    // The key of `show-full`, for its hint.
+    in property <string> full-key;
+    // What lies over the canvas at its top and bottom: the picture can be made smaller than the canvas, until all of it
+    // stands between them.
+    in property <length> cover-top;
+    in property <length> cover-bottom;
+    // Brush: presses draw instead of dragging the picture (the right button still drags).
+    in property <bool> drawing;
+    in property <float> brush-fraction;
+    in property <color> brush-color;
+    // Where the picture itself is inside the canvas (texts outside it add margins).
+    in property <float> picture-x: 0;
+    in property <float> picture-y: 0;
+    in property <float> picture-w: 1;
+    in property <float> picture-h: 1;
+    callback stroke-start(float, float);
+    callback stroke-point(float, float);
+    callback stroke-end();
+    callback view-changed();
+    // The whole picture fits and it is dragged all the same: the owner may move the window by it.
+    callback dragged-whole();
+    // A press that moved nothing.
+    callback clicked();
+    // A double click enlarges the picture and puts it back; the owner may take it for something else.
+    in property <bool> double-click-zooms: true;
+    callback double-clicked();
+
+    clip: true;
+    background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+
+    property <bool> halves: root.compare && !root.curtain;
+    property <length> half-width: root.halves ? (root.width - Theme.unit) / 2 : root.width;
+    property <int> pw: max(1, root.compare ? root.before.width : root.picture.width);
+    property <int> ph: max(1, root.compare ? root.before.height : root.picture.height);
+    // Screen length per picture pixel at zoom 1 (the whole picture fits).
+    property <float> fit: min(root.half-width / 1px / root.pw, root.height / 1px / root.ph);
+    out property <float> scale: root.fit * root.zoom;
+    out property <length> shown-width: root.pw * root.scale * 1px;
+    out property <length> shown-height: root.ph * root.scale * 1px;
+    // 100 %: a pixel of the picture on a pixel of the screen, and the zoom that shows it so.
+    property <float> full-zoom: (root.full-width > 0 ? root.full-width : root.pw) * Theme.pixel / (root.pw * root.fit * 1px);
+    property <int> percent: round(root.zoom / root.full-zoom * 100);
+    out property <length> left-x: root.half-width / 2 - root.center-x * root.shown-width;
+    property <float> least: min(1, min(root.half-width / 1px / root.pw, max(1, (root.height - root.cover-top - root.cover-bottom) / 1px) / root.ph) / root.fit);
+    // At the least size the picture stands in the middle of the free part.
+    pure function middle(zoom: float) -> length {
+        return root.height / 2 + (root.least < 0.999 && zoom < 1 ? (root.cover-top - root.cover-bottom) / 2 * min(1, (1 - zoom) / (1 - root.least)) : 0px);
+    }
+    out property <length> top-y: root.middle(root.zoom) - root.center-y * root.shown-height;
+    // Drawn away as far as it goes: it stays so when what covers the canvas grows or shrinks.
+    property <bool> away;
+    changed least => {
+        if root.zoom < 1 && (root.away || root.zoom < min(root.least, root.full-zoom)) { root.zoom = root.least; }
+    }
+    property <bool> pixelated: root.scale > 1.5;
+    property <string> live: "";
+    property <bool> stroking;
+    property <length> split-x: clamp(root.split, 0, 1) * root.width;
+
+    public function fit-all() {
+        root.zoom = 1;
+        root.center-x = 0.5;
+        root.center-y = 0.5;
+        root.view-changed();
+    }
+
+    // At 100 %, even where the wheel doesn't go: a small picture smaller than the canvas.
+    public function show-full() { root.zoom-to(root.half-width / 2, root.middle(root.zoom), root.full-zoom); }
+    // A step nearer or farther, about the middle.
+    public function zoom-step(nearer: bool) { root.zoom-at(root.half-width / 2, root.middle(root.zoom), nearer ? 1.25 : 0.8); }
+
+    function clamp-center() {
+        // Keep some of the picture on screen.
+        root.center-x = clamp(root.center-x, 0, 1);
+        root.center-y = clamp(root.center-y, 0, 1);
+    }
+
+    function zoom-at(px: length, py: length, factor: float) {
+        let next = root.zoom * factor;
+        // The whole picture is not stepped over on the way out.
+        root.zoom-to(px, py, root.zoom > 1.0001 && next < 1 ? 1 : clamp(next, min(root.least, root.zoom), 64));
+    }
+
+    function zoom-to(px: length, py: length, next: float) {
+        let before-x = (px - root.left-x) / root.shown-width;
+        let before-y = (py - root.top-y) / root.shown-height;
+        root.zoom = next;
+        root.away = next < 0.9999 && abs(next / root.least - 1) < 0.0001;
+        let width = root.pw * root.fit * root.zoom * 1px;
+        let height = root.ph * root.fit * root.zoom * 1px;
+        root.center-x = before-x - (px - root.half-width / 2) / width;
+        root.center-y = before-y - (py - root.middle(root.zoom)) / height;
+        if root.zoom <= 1.0001 { root.center-x = 0.5; root.center-y = 0.5; }
+        root.clamp-center();
+        root.view-changed();
+    }
+
+    function picture-fx(px: length) -> float { return ((px - root.left-x) / root.shown-width - root.picture-x) / root.picture-w; }
+    function picture-fy(py: length) -> float { return ((py - root.top-y) / root.shown-height - root.picture-y) / root.picture-h; }
+
+    // One half (or the whole canvas): the image, clipped to its place. Both halves use the same view.
+    for half in (root.halves ? 2 : 1): Rectangle {
+        x: half * (root.half-width + Theme.unit);
+        width: root.half-width;
+        height: root.height;
+        clip: true;
+        Image {
+            x: root.left-x;
+            y: root.top-y;
+            width: root.shown-width;
+            height: root.shown-height;
+            source: !root.compare ? root.picture : root.curtain ? root.after : half == 0 ? root.before : root.after;
+            image-fit: fill;
+            image-rendering: root.pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
+        }
+        // The curtain: «before» up to the line.
+        if root.compare && root.curtain: Rectangle {
+            x: 0;
+            width: root.split-x;
+            clip: true;
+            Image {
+                x: root.left-x;
+                y: root.top-y;
+                width: root.shown-width;
+                height: root.shown-height;
+                source: root.before;
+                image-fit: fill;
+                image-rendering: root.pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
+            }
+        }
+        touch := TouchArea {
+            property <length> grab-x;
+            property <length> grab-y;
+            property <float> grab-cx;
+            property <float> grab-cy;
+            property <bool> moved-by;
+            clicked => { if !self.moved-by { root.clicked(); } }
+            mouse-cursor: root.drawing ? crosshair : self.pressed ? grabbing : grab;
+            scroll-event(event) => {
+                root.zoom-at(self.mouse-x, self.mouse-y, event.delta-y > 0 ? 1.25 : 0.8);
+                accept
+            }
+            double-clicked => {
+                if !root.double-click-zooms { root.double-clicked(); }
+                if !root.double-click-zooms || root.drawing || (root.compare && root.curtain) { return; }
+                if root.zoom > 1.0001 { root.fit-all(); } else {
+                    // One picture pixel to one screen pixel (or twice the fit, for small pictures).
+                    root.zoom-at(self.mouse-x, self.mouse-y, max(2, 1 / root.fit));
+                }
+            }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    self.grab-x = self.mouse-x;
+                    self.grab-y = self.mouse-y;
+                    self.grab-cx = root.center-x;
+                    self.grab-cy = root.center-y;
+                    self.moved-by = false;
+                    if root.drawing && event.button == PointerEventButton.left && !root.compare {
+                        root.stroking = true;
+                        let fx = root.picture-fx(self.mouse-x);
+                        let fy = root.picture-fy(self.mouse-y);
+                        root.live = "M " + (fx * 1000) + " " + (fy * 1000) + " L " + (fx * 1000 + 0.1) + " " + (fy * 1000);
+                        root.stroke-start(fx, fy);
+                    }
+                }
+                if event.kind == PointerEventKind.up && root.stroking {
+                    root.stroking = false;
+                    root.stroke-end();
+                    root.live = "";
+                }
+            }
+            moved => {
+                if !self.pressed { return; }
+                if abs(self.mouse-x - self.grab-x) + abs(self.mouse-y - self.grab-y) > Theme.unit { self.moved-by = true; }
+                if root.stroking {
+                    let fx = root.picture-fx(self.mouse-x);
+                    let fy = root.picture-fy(self.mouse-y);
+                    root.live = root.live + " L " + (fx * 1000) + " " + (fy * 1000);
+                    root.stroke-point(fx, fy);
+                } else if root.zoom > 1.0001 {
+                    root.center-x = self.grab-cx - (self.mouse-x - self.grab-x) / root.shown-width;
+                    root.center-y = self.grab-cy - (self.mouse-y - self.grab-y) / root.shown-height;
+                    root.clamp-center();
+                    root.view-changed();
+                } else if !root.drawing && abs(self.mouse-x - self.grab-x) + abs(self.mouse-y - self.grab-y) > Theme.unit {
+                    root.dragged-whole();
+                }
+            }
+        }
+        if root.halves: Rectangle {
+            x: Theme.unit * 2;
+            y: Theme.unit * 2;
+            width: label.preferred-width + Theme.unit * 4;
+            height: label.preferred-height + Theme.unit * 2;
+            border-radius: Theme.radius-small;
+            background: Theme.dark-palette.scrim;
+            label := Text {
+                text: half == 0 ? root.before-label : root.after-label;
+                color: Theme.dark-palette.text;
+                font-size: Theme.font-size * 0.9;
+            }
+        }
+    }
+
+    if root.halves: Rectangle {
+        x: root.half-width;
+        width: Theme.unit;
+        background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+    }
+
+    // The curtain's line with its handle: drag it (or click anywhere on the line) to move it.
+    if root.compare && root.curtain: Rectangle {
+        x: root.split-x - self.width / 2;
+        width: Theme.unit * 8;
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            width: Theme.hairline * 2;
+            background: Theme.dark-palette.text;
+            drop-shadow-blur: Theme.unit * 2;
+            drop-shadow-color: #00000080;
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: Theme.control-height;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.dark-palette.text;
+            drop-shadow-blur: Theme.unit * 3;
+            drop-shadow-color: #00000080;
+            HorizontalLayout {
+                alignment: center;
+                Image {
+                    y: (parent.height - self.height) / 2;
+                    width: Theme.icon-size * 0.75;
+                    height: self.width;
+                    source: Icons.chevron-left;
+                    colorize: Theme.dark-palette.bg;
+                }
+                Image {
+                    y: (parent.height - self.height) / 2;
+                    width: Theme.icon-size * 0.75;
+                    height: self.width;
+                    source: Icons.chevron-right;
+                    colorize: Theme.dark-palette.bg;
+                }
+            }
+        }
+        TouchArea {
+            mouse-cursor: ew-resize;
+            moved => {
+                if self.pressed {
+                    root.split = clamp((self.absolute-position.x - root.absolute-position.x + self.mouse-x) / max(1px, root.width), 0, 1);
+                }
+            }
+        }
+    }
+    if root.compare && root.curtain: Rectangle {
+        x: Theme.unit * 2;
+        y: root.cover-top + Theme.unit * 2;
+        width: before-text.preferred-width + Theme.unit * 4;
+        height: before-text.preferred-height + Theme.unit * 2;
+        border-radius: Theme.radius-small;
+        background: Theme.dark-palette.scrim;
+        before-text := Text { text: root.before-label; color: Theme.dark-palette.text; font-size: Theme.font-size * 0.9; }
+    }
+    if root.compare && root.curtain: Rectangle {
+        x: root.width - self.width - Theme.unit * 2;
+        y: root.cover-top + Theme.unit * 2;
+        width: after-text.preferred-width + Theme.unit * 4;
+        height: after-text.preferred-height + Theme.unit * 2;
+        border-radius: Theme.radius-small;
+        background: Theme.dark-palette.scrim;
+        after-text := Text { text: root.after-label; color: Theme.dark-palette.text; font-size: Theme.font-size * 0.9; }
+    }
+
+    // The stroke being drawn, until the window redraws the picture with it.
+    if root.live != "": Path {
+        x: root.left-x + root.picture-x * root.shown-width;
+        y: root.top-y + root.picture-y * root.shown-height;
+        width: root.picture-w * root.shown-width;
+        height: root.picture-h * root.shown-height;
+        viewbox-width: 1000;
+        viewbox-height: 1000;
+        fit: ImageFit.fill;
+        commands: root.live;
+        stroke: root.brush-color;
+        stroke-width: root.brush-fraction * min(root.picture-w * root.shown-width, root.picture-h * root.shown-height);
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+
+    @children
+
+    if root.busy && root.compare: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: Theme.unit * 2;
+        width: busy-text.preferred-width + Theme.unit * 4;
+        height: busy-text.preferred-height + Theme.unit * 2;
+        border-radius: Theme.radius-small;
+        background: Theme.dark-palette.scrim;
+        busy-text := Text { text: "Считаю…"; color: Theme.dark-palette.text; font-size: Theme.font-size * 0.9; }
+    }
+
+    if root.pw > 1 && root.percent != 100: Rectangle {
+        x: Theme.unit * 2;
+        y: root.height - root.cover-bottom - self.height - Theme.unit * 2;
+        width: zoom-row.preferred-width;
+        height: zoom-row.preferred-height;
+        border-radius: Theme.radius-small;
+        background: zoom-touch.has-hover ? Theme.dark-palette.surface-active : Theme.dark-palette.scrim;
+        animate background { duration: Theme.anim; easing: Motion.easing; }
+        zoom-row := HorizontalLayout {
+            padding: Theme.unit;
+            padding-left: Theme.unit * 2;
+            padding-right: Theme.unit * 2;
+            spacing: Theme.unit * 1.5;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                width: Theme.icon-size * 0.75;
+                height: self.width;
+                source: Icons.search;
+                colorize: Theme.dark-palette.text;
+            }
+            Text { text: root.percent + " %"; color: Theme.dark-palette.text; font-size: Theme.font-size * 0.9; vertical-alignment: center; }
+        }
+        zoom-touch := HintArea {
+            text: "Масштаб: вернуть 100 %" + (root.full-key != "" ? " (" + root.full-key + ")" : "");
+            mouse-cursor: pointer;
+            clicked => { root.show-full(); }
+        }
+    }
+}
+
+// One cell of the tool settings' grid: the columns of a grid of cells are all as wide, whatever is in them.
+component Cell inherits HorizontalLayout {
+    horizontal-stretch: 1;
+    min-width: 0px;
+    preferred-width: 0px;
+    spacing: Theme.unit * 2;
+    alignment: start;
+}
+
+// The colors of the brush and of the text: one row of round swatches.
+component Swatches inherits HorizontalLayout {
+    in property <[color]> colors;
+    in-out property <color> chosen;
+    callback picked(color);
+    spacing: Theme.unit * 1.5;
+    alignment: start;
+    for c in root.colors: VerticalLayout {
+        alignment: center;
+        Swatch {
+            width: Theme.control-height * 0.7;
+            fill: c;
+            chosen: root.chosen == c;
+            clicked => { root.chosen = c; root.picked(c); }
+        }
+    }
+}
+
+export component PhotoEditor inherits Window {
+    changed minimized => { Theme.minimized = self.minimized; }
+    title: "Pictora";
+    no-frame: true;
+    min-width: 760px;
+    min-height: 560px;
+    preferred-width: 1080px;
+    preferred-height: 780px;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.font-size;
+    background: Theme.own-corners ? transparent : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).bg : Theme.color.bg);
+    forward-focus: keys;
+
+    // ---- picture
+    in property <image> preview;
+    in property <string> file-name;
+    in property <string> note;
+    in property <bool> note-shown;
+    in property <bool> saving;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <bool> unsaved;
+    in property <float> picture-x: 0;
+    in property <float> picture-y: 0;
+    in property <float> picture-w: 1;
+    in property <float> picture-h: 1;
+    in property <[TextBox]> text-boxes;
+    // ---- comparison: «before» and «after» at the same place (the right one is the saved result)
+    in-out property <bool> compare;
+    // 0 — the curtain over one picture, 1 — two halves side by side.
+    in-out property <int> compare-mode: 0;
+    in property <image> before;
+    in property <image> after;
+    in property <string> before-label;
+    in property <string> after-label;
+    in property <bool> compare-busy;
+    // ---- tools: 0 frame, 1 filters, 2 color, 3 brush, 4 text, 5 size and format
+    in-out property <int> tool: 0;
+    in property <bool> size-tool: true;
+    // frame
+    in-out property <float> crop-left: 0;
+    in-out property <float> crop-top: 0;
+    in-out property <float> crop-right: 1;
+    in-out property <float> crop-bottom: 1;
+    // Width / height the crop must keep, in picture pixels (0 — free); the frame's own width / height.
+    in-out property <int> crop-ratio-index: 0;
+    in property <float> crop-ratio: 0;
+    in property <float> frame-aspect: 1;
+    in-out property <float> straighten;
+    // filters
+    in property <[FilterThumb]> filters;
+    in-out property <int> filter: 0;
+    in-out property <float> strength: 1;
+    // color
+    in-out property <[float]> adjust: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    in-out property <int> color-group: 0;
+    // brush
+    in-out property <int> brush-mode: 0;
+    in-out property <float> brush-size: 0.02;
+    in-out property <float> brush-opacity: 1;
+    in-out property <color> brush-color: #e4587c;
+    in property <[color]> swatches: [#ffffff, #000000, #e4587c, #f5a623, #f8e71c, #7ed321, #4a90e2, #9013fe, #50e3c2, #8b572a];
+    // text
+    in property <bool> text-selected;
+    in-out property <string> text-content;
+    in property <[string]> fonts;
+    in-out property <string> text-font;
+    in-out property <float> text-size: 0.08;
+    in-out property <color> text-color: #ffffff;
+    in-out property <bool> text-bold: true;
+    in-out property <bool> text-italic;
+    in-out property <bool> text-strike;
+    in-out property <int> text-align: 1;
+    in-out property <bool> text-background;
+    in-out property <color> text-background-color: #000000a0;
+    in-out property <int> text-effect: 1;
+    // 0–8 points, 9 free, 10 above, 11 below, 12 left, 13 right
+    in-out property <int> text-anchor: 7;
+    in-out property <color> pad-color: #ffffff;
+    // size and format
+    in property <string> base-size;
+    in-out property <string> out-width;
+    in-out property <string> out-height;
+    in-out property <bool> keep-ratio: true;
+    in property <[string]> size-presets;
+    in property <string> size-preset;
+    in property <[string]> formats;
+    in property <string> format;
+    in property <bool> lossy;
+    in-out property <float> quality: 92;
+    in property <string> estimate;
+    in property <bool> upscale;
+    // closing with unsaved edits
+    in-out property <bool> confirm-close;
+
+    callback change(EditAction);
+    callback crop-changed(float, float, float, float);
+    callback crop-ratio-picked(int);
+    callback straighten-changed(float, bool);
+    callback filter-picked(int);
+    callback strength-changed(float, bool);
+    callback adjust-changed(int, float, bool);
+    callback brush-changed();
+    callback stroke-start(float, float);
+    callback stroke-point(float, float);
+    callback stroke-end();
+    callback add-text();
+    callback remove-text();
+    callback select-text(int);
+    callback move-text(int, float, float);
+    callback text-changed();
+    callback size-typed(bool, string);
+    callback ratio-toggled();
+    callback size-preset-picked(string);
+    callback format-picked(string);
+    callback quality-changed(float, bool);
+    callback compare-toggled();
+    callback view-changed(float, float, float);
+    callback save();
+    callback save-copy();
+    callback close-requested();
+    callback discard-and-close();
+    callback minimize-window();
+
+    property <[Segment]> tools: root.size-tool
+        ? [{ icon: Icons.crop, tip: "Кадр и поворот" }, { icon: Icons.sparkles, tip: "Фильтры" }, { icon: Icons.palette, tip: "Цвет и свет" },
+           { icon: Icons.brush, tip: "Кисть" }, { icon: Icons.type, tip: "Текст" }, { icon: Icons.scaling, tip: "Размер и формат" }]
+        : [{ icon: Icons.crop, tip: "Кадр и поворот" }, { icon: Icons.sparkles, tip: "Фильтры" }, { icon: Icons.palette, tip: "Цвет и свет" },
+           { icon: Icons.brush, tip: "Кисть" }, { icon: Icons.type, tip: "Текст" }];
+    property <[string]> adjust-labels: ["Экспозиция", "Яркость", "Контраст", "Светлые", "Тени", "Насыщенность", "Сочность", "Теплота", "Оттенок", "Резкость", "Виньетка"];
+    // The settings of every tool get the same room: five rows of controls. The panel never changes its height.
+    property <length> line: Theme.control-height;
+    property <length> settings-height: root.line * 5 + Theme.unit * 8;
+    property <length> bar-height: Theme.control-height + Theme.unit * 6;
+    property <length> panel-height: root.settings-height + root.bar-height;
+    property <length> gap: Theme.unit * 6;
+    property <length> mode-width: Theme.control-height * 2.6 * 2 + Theme.unit * 2;
+
+    public function fit-view() { canvas.fit-all(); }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.control && (event.text == "z" || event.text == "я" || event.text == "Z" || event.text == "Я") {
+                root.change(event.modifiers.shift ? EditAction.redo : EditAction.undo);
+                return accept;
+            }
+            if event.modifiers.control && (event.text == "y" || event.text == "н") { root.change(EditAction.redo); return accept; }
+            if event.modifiers.control && (event.text == "s" || event.text == "ы") {
+                if event.modifiers.shift { root.save-copy(); } else { root.save(); }
+                return accept;
+            }
+            if event.text == Key.Escape {
+                if root.confirm-close { root.confirm-close = false; } else if root.compare { root.compare-toggled(); } else { root.close-requested(); }
+                return accept;
+            }
+            if event.text == Key.Delete && root.tool == 4 && root.text-selected { root.remove-text(); return accept; }
+            reject
+        }
+    }
+
+    frame := WindowFrame {
+        width: root.width;
+        height: root.height;
+        maximized: root.maximized;
+
+        VerticalLayout {
+            width: frame.inner-width;
+            height: frame.inner-height;
+
+            AppHeader {
+                title: root.file-name + (root.unsaved ? " •" : "");
+                title-limit: Theme.control-height * 9;
+                gear: false;
+                maximized: root.maximized;
+                minimize => { root.minimize-window(); }
+                toggle-maximize => { root.maximized = !root.maximized; }
+                close => { root.close-requested(); }
+                HorizontalLayout {
+                    spacing: Theme.unit * 2;
+                    alignment: start;
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton { icon: Icons.undo-2; label: "Отменить (Ctrl+Z)"; enabled: root.can-undo; clicked => { root.change(EditAction.undo); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton { icon: Icons.redo-2; label: "Повторить (Ctrl+Y)"; enabled: root.can-redo; clicked => { root.change(EditAction.redo); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            icon: Icons.columns-2;
+                            label: root.compare ? "Закрыть сравнение (Esc)" : "Сравнить «до» и «после»";
+                            active: root.compare;
+                            clicked => { root.compare-toggled(); }
+                        }
+                    }
+                    // Its own room, so nothing moves when it shows.
+                    Rectangle {
+                        width: root.mode-width;
+                        if root.compare: Segmented {
+                            y: (parent.height - self.height) / 2;
+                            items: [{ text: "Шторка", tip: "Одна картинка, линию можно двигать" }, { text: "Рядом", tip: "Две половины рядом" }];
+                            segment-width: Theme.control-height * 2.6;
+                            selected <=> root.compare-mode;
+                        }
+                    }
+                }
+            }
+
+            canvas := Canvas {
+                vertical-stretch: 1;
+                picture: root.preview;
+                before: root.before;
+                after: root.after;
+                compare: root.compare;
+                curtain: root.compare-mode == 0;
+                before-label: root.before-label;
+                after-label: root.after-label;
+                busy: root.compare-busy;
+                drawing: root.tool == 3 && !root.compare;
+                brush-fraction: root.brush-size;
+                brush-color: root.brush-mode == 2 ? #ffffff80 : root.brush-color.with-alpha(root.brush-mode == 1 ? min(root.brush-opacity, 0.6) : root.brush-opacity);
+                picture-x: root.picture-x;
+                picture-y: root.picture-y;
+                picture-w: root.picture-w;
+                picture-h: root.picture-h;
+                stroke-start(x, y) => { root.stroke-start(x, y); }
+                stroke-point(x, y) => { root.stroke-point(x, y); }
+                stroke-end => { root.stroke-end(); }
+                view-changed => { root.view-changed(self.zoom, self.center-x, self.center-y); }
+
+                // Texts: click to choose, drag to move.
+                if root.tool == 4 && !root.compare: Rectangle {
+                    for box[index] in root.text-boxes: Rectangle {
+                        x: canvas.left-x + box.x * canvas.shown-width;
+                        y: canvas.top-y + box.y * canvas.shown-height;
+                        width: box.width * canvas.shown-width;
+                        height: box.height * canvas.shown-height;
+                        border-width: box.selected ? Theme.hairline * 2 : Theme.hairline;
+                        border-color: box.selected ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : Theme.dark-palette.text.with-alpha(0.55);
+                        border-radius: Theme.radius-small;
+                        drag := TouchArea {
+                            property <length> start-x;
+                            property <length> start-y;
+                            mouse-cursor: MouseCursor.move;
+                            pointer-event(event) => {
+                                if event.kind == PointerEventKind.down {
+                                    self.start-x = self.mouse-x;
+                                    self.start-y = self.mouse-y;
+                                    root.select-text(index);
+                                }
+                                if event.kind == PointerEventKind.up && (abs(self.mouse-x - self.start-x) > 3px || abs(self.mouse-y - self.start-y) > 3px) {
+                                    // The new center of the box, as fractions of the canvas.
+                                    root.move-text(index,
+                                        box.x + (box.width * canvas.shown-width / 2 + self.mouse-x - self.start-x) / canvas.shown-width,
+                                        box.y + (box.height * canvas.shown-height / 2 + self.mouse-y - self.start-y) / canvas.shown-height);
+                                }
+                            }
+                        }
+                        if drag.pressed: Rectangle {
+                            x: drag.mouse-x - drag.start-x;
+                            y: drag.mouse-y - drag.start-y;
+                            border-width: Theme.hairline * 2;
+                            border-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+                            border-radius: Theme.radius-small;
+                        }
+                    }
+                }
+
+                // Crop: the frame with handles; outside it is dimmed.
+                if root.tool == 0 && !root.compare: crop-layer := Rectangle {
+                    property <length> fx: canvas.left-x + root.crop-left * canvas.shown-width;
+                    property <length> fy: canvas.top-y + root.crop-top * canvas.shown-height;
+                    property <length> fw: (root.crop-right - root.crop-left) * canvas.shown-width;
+                    property <length> fh: (root.crop-bottom - root.crop-top) * canvas.shown-height;
+                    Rectangle { x: 0; y: 0; width: parent.width; height: max(0px, fy); background: Theme.dark-palette.scrim; }
+                    Rectangle { x: 0; y: fy + fh; width: parent.width; height: max(0px, parent.height - fy - fh); background: Theme.dark-palette.scrim; }
+                    Rectangle { x: 0; y: fy; width: max(0px, fx); height: fh; background: Theme.dark-palette.scrim; }
+                    Rectangle { x: fx + fw; y: fy; width: max(0px, parent.width - fx - fw); height: fh; background: Theme.dark-palette.scrim; }
+                    Rectangle {
+                        x: crop-layer.fx; y: crop-layer.fy; width: crop-layer.fw; height: crop-layer.fh;
+                        border-width: Theme.hairline * 2;
+                        border-color: Theme.dark-palette.text;
+                        // Thirds while dragging.
+                        for i in (mover.pressed ? 2 : 0): Rectangle {
+                            x: parent.width * (i + 1) / 3; width: Theme.hairline; background: Theme.dark-palette.text.with-alpha(0.6);
+                        }
+                        for i in (mover.pressed ? 2 : 0): Rectangle {
+                            y: parent.height * (i + 1) / 3; height: Theme.hairline; background: Theme.dark-palette.text.with-alpha(0.6);
+                        }
+                        mover := TouchArea {
+                            property <float> l0; property <float> t0; property <float> r0; property <float> b0;
+                            mouse-cursor: MouseCursor.move;
+                            pointer-event(event) => {
+                                if event.kind == PointerEventKind.down {
+                                    self.l0 = root.crop-left; self.t0 = root.crop-top; self.r0 = root.crop-right; self.b0 = root.crop-bottom;
+                                }
+                                if event.kind == PointerEventKind.up { root.crop-changed(root.crop-left, root.crop-top, root.crop-right, root.crop-bottom); }
+                            }
+                            moved => {
+                                if !self.pressed { return; }
+                                let dx = clamp((self.mouse-x - self.pressed-x) / canvas.shown-width, -self.l0, 1 - self.r0);
+                                let dy = clamp((self.mouse-y - self.pressed-y) / canvas.shown-height, -self.t0, 1 - self.b0);
+                                root.crop-left = self.l0 + dx; root.crop-right = self.r0 + dx;
+                                root.crop-top = self.t0 + dy; root.crop-bottom = self.b0 + dy;
+                            }
+                        }
+                    }
+                    // Eight handles: corners and sides. hx, hy: −1 left/top, 0 middle, 1 right/bottom.
+                    for handle in [{hx: -1, hy: -1}, {hx: 0, hy: -1}, {hx: 1, hy: -1}, {hx: 1, hy: 0}, {hx: 1, hy: 1}, {hx: 0, hy: 1}, {hx: -1, hy: 1}, {hx: -1, hy: 0}]: Rectangle {
+                        property <length> size: Theme.unit * 4;
+                        x: crop-layer.fx + crop-layer.fw * (handle.hx + 1) / 2 - self.size / 2;
+                        y: crop-layer.fy + crop-layer.fh * (handle.hy + 1) / 2 - self.size / 2;
+                        width: self.size;
+                        height: self.size;
+                        border-radius: self.size / 2;
+                        background: Theme.dark-palette.text;
+                        border-width: Theme.hairline;
+                        border-color: Theme.dark-palette.scrim;
+                        TouchArea {
+                            property <float> l0; property <float> t0; property <float> r0; property <float> b0;
+                            mouse-cursor: handle.hx * handle.hy > 0 ? nwse-resize : handle.hx * handle.hy < 0 ? nesw-resize : handle.hx != 0 ? ew-resize : ns-resize;
+                            pointer-event(event) => {
+                                if event.kind == PointerEventKind.down {
+                                    self.l0 = root.crop-left; self.t0 = root.crop-top; self.r0 = root.crop-right; self.b0 = root.crop-bottom;
+                                }
+                                if event.kind == PointerEventKind.up { root.crop-changed(root.crop-left, root.crop-top, root.crop-right, root.crop-bottom); }
+                            }
+                            moved => {
+                                if !self.pressed { return; }
+                                let dx = (self.mouse-x - self.pressed-x) / canvas.shown-width;
+                                let dy = (self.mouse-y - self.pressed-y) / canvas.shown-height;
+                                let min-size = 0.02;
+                                let l = handle.hx < 0 ? clamp(self.l0 + dx, 0, self.r0 - min-size) : self.l0;
+                                let r = handle.hx > 0 ? clamp(self.r0 + dx, self.l0 + min-size, 1) : self.r0;
+                                let t = handle.hy < 0 ? clamp(self.t0 + dy, 0, self.b0 - min-size) : self.t0;
+                                let b = handle.hy > 0 ? clamp(self.b0 + dy, self.t0 + min-size, 1) : self.b0;
+                                if root.crop-ratio > 0 {
+                                    // Keep the proportions: the dragged side decides, the other follows from the fixed corner.
+                                    let ratio = root.crop-ratio / root.frame-aspect;
+                                    if handle.hx != 0 {
+                                        let h = min((r - l) / ratio, handle.hy < 0 ? self.b0 : handle.hy > 0 ? 1 - self.t0 : 1);
+                                        let w = h * ratio;
+                                        if handle.hx < 0 { root.crop-left = r - w; root.crop-right = r; } else { root.crop-left = l; root.crop-right = l + w; }
+                                        if handle.hy < 0 { root.crop-top = self.b0 - h; root.crop-bottom = self.b0; }
+                                        else if handle.hy > 0 { root.crop-top = self.t0; root.crop-bottom = self.t0 + h; }
+                                        else { let mid = (self.t0 + self.b0) / 2; root.crop-top = clamp(mid - h / 2, 0, 1 - h); root.crop-bottom = root.crop-top + h; }
+                                    } else {
+                                        let w = min((b - t) * ratio, 1);
+                                        let h = w / ratio;
+                                        let mid = (self.l0 + self.r0) / 2;
+                                        root.crop-left = clamp(mid - w / 2, 0, 1 - w); root.crop-right = root.crop-left + w;
+                                        if handle.hy < 0 { root.crop-top = self.b0 - h; root.crop-bottom = self.b0; } else { root.crop-top = self.t0; root.crop-bottom = self.t0 + h; }
+                                    }
+                                } else {
+                                    root.crop-left = l; root.crop-right = r; root.crop-top = t; root.crop-bottom = b;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- The panel at the bottom: the chosen tool's settings over the row of tools; always this tall ----
+            panel := Rectangle {
+                height: root.panel-height;
+                background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).bg : Theme.color.bg);
+
+                Rectangle {
+                    y: 0;
+                    height: Theme.hairline;
+                    background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+                }
+
+                settings := Rectangle {
+                    x: root.gap;
+                    y: Theme.unit * 4;
+                    width: parent.width - root.gap * 2;
+                    height: root.settings-height - Theme.unit * 8;
+                    // Even columns: a third of the width each.
+                    property <length> column: (self.width - root.gap * 2) / 3;
+
+                    // ---- frame: proportions | turn and flip; the horizon under them
+                    if root.tool == 0: GridLayout {
+                        spacing-horizontal: root.gap;
+                        spacing-vertical: Theme.unit * 2;
+                        Row {
+                            Cell {
+                                colspan: 2;
+                                Segmented {
+                                    items: [{ text: "Своб.", tip: "Свободно" }, { text: "Ориг.", tip: "Как у снимка" }, { text: "1:1", tip: "Квадрат" },
+                                        { text: "4:3", tip: "4 : 3" }, { text: "3:4", tip: "3 : 4" }, { text: "16:9", tip: "16 : 9" }, { text: "9:16", tip: "9 : 16" }];
+                                    segment-width: min(Theme.control-height * 1.9, (settings.column * 2 + root.gap - Theme.control-height - Theme.unit * 4) / 7);
+                                    selected <=> root.crop-ratio-index;
+                                    changed(index) => { root.crop-ratio-picked(index); }
+                                }
+                                IconButton { icon: Icons.maximize; label: "Весь кадр"; clicked => { root.change(EditAction.reset-crop); } }
+                            }
+                            Cell {
+                                IconButton { icon: Icons.rotate-ccw; label: "Повернуть влево на 90°"; clicked => { root.change(EditAction.left); } }
+                                IconButton { icon: Icons.rotate-cw; label: "Повернуть вправо на 90°"; clicked => { root.change(EditAction.right); } }
+                                IconButton { icon: Icons.flip-horizontal; label: "Отразить слева направо"; clicked => { root.change(EditAction.horizontal); } }
+                                IconButton { icon: Icons.flip-vertical; label: "Отразить сверху вниз"; clicked => { root.change(EditAction.vertical); } }
+                            }
+                        }
+                        Row {
+                            Cell {
+                                colspan: 2;
+                                LabeledSlider {
+                                    horizontal-stretch: 1;
+                                    label: "Горизонт";
+                                    minimum: -45;
+                                    maximum: 45;
+                                    value <=> root.straighten;
+                                    display: (round(root.straighten * 10) / 10) + "°";
+                                    changed(v) => { root.straighten-changed(v, false); }
+                                    released(v) => { root.straighten-changed(v, true); }
+                                }
+                            }
+                            Cell { }
+                        }
+                        Row { Rectangle { vertical-stretch: 1; } }
+                    }
+
+                    // ---- filters: the pictures in a row, the strength under them
+                    if root.tool == 1: GridLayout {
+                        spacing-horizontal: root.gap;
+                        spacing-vertical: Theme.unit * 2;
+                        Row {
+                            HScrollArea {
+                                colspan: 3;
+                                height: Theme.control-height * 2.7 + Theme.scrollbar-width + Theme.scrollbar-gap;
+                                reserve-gutter: false;
+                                content-width: filter-row.preferred-width;
+                                filter-row := HorizontalLayout {
+                                    spacing: Theme.unit * 2;
+                                    alignment: start;
+                                    for thumb[index] in root.filters: VerticalLayout {
+                                        spacing: Theme.unit;
+                                        Rectangle {
+                                            width: Theme.control-height * 1.9;
+                                            height: Theme.control-height * 1.9;
+                                            border-radius: Theme.radius-small;
+                                            clip: true;
+                                            border-width: root.filter == index ? Theme.hairline * 3 : 0;
+                                            border-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+                                            Image { width: parent.width; height: parent.height; source: thumb.picture; image-fit: cover; }
+                                            TouchArea { mouse-cursor: pointer; clicked => { root.filter = index; root.filter-picked(index); } }
+                                        }
+                                        Text {
+                                            text: thumb.name;
+                                            horizontal-alignment: center;
+                                            font-size: Theme.font-size * 0.85;
+                                            color: root.filter == index ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Row {
+                            Cell {
+                                LabeledSlider {
+                                    horizontal-stretch: 1;
+                                    label: "Сила";
+                                    minimum: 0;
+                                    maximum: 1;
+                                    reset-value: 1;
+                                    value <=> root.strength;
+                                    changed(v) => { root.strength-changed(v, false); }
+                                    released(v) => { root.strength-changed(v, true); }
+                                }
+                            }
+                            Cell { }
+                            Cell { }
+                        }
+                        Row { Rectangle { vertical-stretch: 1; } }
+                    }
+
+                    // ---- color: light | color | details, side by side
+                    if root.tool == 2: HorizontalLayout {
+                        spacing: root.gap;
+                        for group in [[0, 1, 2, 3, 4], [5, 6, 7, 8], [9, 10]]: VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            preferred-width: 0px;
+                            alignment: start;
+                            for slot in group: LabeledSlider {
+                                label: root.adjust-labels[slot];
+                                minimum: slot == 9 ? 0 : -1;
+                                maximum: 1;
+                                value: root.adjust[slot];
+                                changed(v) => { root.adjust-changed(slot, v, false); }
+                                released(v) => { root.adjust-changed(slot, v, true); }
+                            }
+                        }
+                    }
+                    // «Reset the color» under the details.
+                    if root.tool == 2: Button {
+                        x: parent.width - self.width;
+                        y: parent.height - self.height;
+                        text: "Сбросить цвет";
+                        kind: ButtonKind.ghost;
+                        clicked => { root.change(EditAction.reset-color); }
+                    }
+
+                    // ---- brush: kind | colors; thickness | opacity
+                    if root.tool == 3: GridLayout {
+                        spacing-horizontal: root.gap;
+                        spacing-vertical: Theme.unit * 2;
+                        Row {
+                            Cell {
+                                Segmented {
+                                    items: [{ text: "Кисть" }, { text: "Маркер" }, { text: "Ластик" }];
+                                    segment-width: min(Theme.control-height * 2.4, (settings.column - Theme.unit * 2) / 3);
+                                    selected <=> root.brush-mode;
+                                    changed => { root.brush-changed(); }
+                                }
+                            }
+                            Cell {
+                                colspan: 2;
+                                Swatches {
+                                    colors: root.swatches;
+                                    chosen <=> root.brush-color;
+                                    picked => { root.brush-changed(); }
+                                }
+                            }
+                        }
+                        Row {
+                            Cell {
+                                LabeledSlider {
+                                    horizontal-stretch: 1;
+                                    label: "Толщина";
+                                    minimum: 0.002;
+                                    maximum: 0.1;
+                                    reset-value: 0.02;
+                                    value <=> root.brush-size;
+                                    display: round(root.brush-size * 1000) / 10 + " %";
+                                    released => { root.brush-changed(); }
+                                }
+                            }
+                            Cell {
+                                LabeledSlider {
+                                    horizontal-stretch: 1;
+                                    label: "Прозрачность";
+                                    minimum: 0.05;
+                                    maximum: 1;
+                                    reset-value: 1;
+                                    value <=> root.brush-opacity;
+                                    display: round(root.brush-opacity * 100) + " %";
+                                    released => { root.brush-changed(); }
+                                }
+                            }
+                            Cell { }
+                        }
+                        Row { Rectangle { vertical-stretch: 1; } }
+                    }
+
+                    // ---- text: the words and the font | the look | where it stands
+                    if root.tool == 4: GridLayout {
+                        spacing-horizontal: root.gap;
+                        spacing-vertical: Theme.unit * 2;
+                        Row {
+                            Cell {
+                                colspan: 2;
+                                LineEdit {
+                                    horizontal-stretch: 1;
+                                    placeholder: root.text-selected ? "Текст надписи" : "Нажмите «Добавить текст»";
+                                    text <=> root.text-content;
+                                    edited => { if root.text-selected { root.text-changed(); } }
+                                }
+                            }
+                            Cell {
+                                Button { text: "Добавить текст"; kind: ButtonKind.primary; clicked => { root.add-text(); } }
+                                IconButton { icon: Icons.trash-2; label: "Удалить надпись (Delete)"; danger-hover: true; enabled: root.text-selected; clicked => { root.remove-text(); } }
+                            }
+                        }
+                        Row {
+                            Cell {
+                                ChoiceDropdown {
+                                    horizontal-stretch: 1;
+                                    choices: root.fonts;
+                                    value: root.text-font;
+                                    window-height: root.height;
+                                    picked(name) => { root.text-font = name; root.text-changed(); }
+                                }
+                            }
+                            Cell {
+                                IconButton { icon: Icons.bold; label: "Жирный"; active: root.text-bold; clicked => { root.text-bold = !root.text-bold; root.text-changed(); } }
+                                IconButton { icon: Icons.italic; label: "Курсив"; active: root.text-italic; clicked => { root.text-italic = !root.text-italic; root.text-changed(); } }
+                                IconButton { icon: Icons.strikethrough; label: "Зачёркнутый"; active: root.text-strike; clicked => { root.text-strike = !root.text-strike; root.text-changed(); } }
+                                Segmented {
+                                    items: [{ icon: Icons.align-left, tip: "По левому краю" }, { icon: Icons.align-center, tip: "По центру" }, { icon: Icons.align-right, tip: "По правому краю" }];
+                                    selected <=> root.text-align;
+                                    changed => { root.text-changed(); }
+                                }
+                            }
+                            // Where the text stands: 3 × 3 points and four arrows for outside the picture.
+                            HorizontalLayout {
+                                rowspan: 4;
+                                alignment: center;
+                                VerticalLayout {
+                                    alignment: center;
+                                    GridLayout {
+                                        spacing: Theme.unit;
+                                        Row {
+                                            Rectangle {}
+                                            AnchorCell { glyph: "↑"; chosen: root.text-anchor == 10; clicked => { root.text-anchor = 10; root.text-changed(); } }
+                                            Rectangle {}
+                                        }
+                                        Row {
+                                            AnchorCell { glyph: "←"; chosen: root.text-anchor == 12; clicked => { root.text-anchor = 12; root.text-changed(); } }
+                                            GridLayout {
+                                                spacing: 2px;
+                                                Row {
+                                                    AnchorCell { width: Theme.control-height * 0.55; chosen: root.text-anchor == 0; clicked => { root.text-anchor = 0; root.text-changed(); } }
+                                                    AnchorCell { width: Theme.control-height * 0.55; chosen: root.text-anchor == 1; clicked => { root.text-anchor = 1; root.text-changed(); } }
+                                                    AnchorCell { width: Theme.control-height * 0.55; chosen: root.text-anchor == 2; clicked => { root.text-anchor = 2; root.text-changed(); } }
+                                                }
+                                                Row {
+                                                    AnchorCell { width: Theme.control-height * 0.55; chosen: root.text-anchor == 3; clicked => { root.text-anchor = 3; root.text-changed(); } }
+                                                    AnchorCell { width: Theme.control-height * 0.55; chosen: root.text-anchor == 4; clicked => { root.text-anchor = 4; root.text-changed(); } }
+                                                    AnchorCell { width: Theme.control-height * 0.55; chosen: root.text-anchor == 5; clicked => { root.text-anchor = 5; root.text-changed(); } }
+                                                }
+                                                Row {
+                                                    AnchorCell { width: Theme.control-height * 0.55; chosen: root.text-anchor == 6; clicked => { root.text-anchor = 6; root.text-changed(); } }
+                                                    AnchorCell { width: Theme.control-height * 0.55; chosen: root.text-anchor == 7; clicked => { root.text-anchor = 7; root.text-changed(); } }
+                                                    AnchorCell { width: Theme.control-height * 0.55; chosen: root.text-anchor == 8; clicked => { root.text-anchor = 8; root.text-changed(); } }
+                                                }
+                                            }
+                                            AnchorCell { glyph: "→"; chosen: root.text-anchor == 13; clicked => { root.text-anchor = 13; root.text-changed(); } }
+                                        }
+                                        Row {
+                                            Rectangle {}
+                                            AnchorCell { glyph: "↓"; chosen: root.text-anchor == 11; clicked => { root.text-anchor = 11; root.text-changed(); } }
+                                            Rectangle {}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Row {
+                            Cell {
+                                Segmented {
+                                    items: [{ text: "Нет", tip: "Без обводки" }, { text: "Обводка", tip: "Обводка" }, { text: "Тень", tip: "Тень" }];
+                                    segment-width: min(Theme.control-height * 2.4, (settings.column - Theme.unit * 2) / 3);
+                                    selected <=> root.text-effect;
+                                    changed => { root.text-changed(); }
+                                }
+                            }
+                            Cell {
+                                CheckBox { text: "Подложка"; checked <=> root.text-background; toggled => { root.text-changed(); } }
+                            }
+                        }
+                        Row {
+                            Cell {
+                                colspan: 2;
+                                Swatches {
+                                    colors: root.swatches;
+                                    chosen <=> root.text-color;
+                                    picked => { root.text-changed(); }
+                                }
+                            }
+                        }
+                        Row {
+                            Cell {
+                                colspan: 2;
+                                LabeledSlider {
+                                    horizontal-stretch: 1;
+                                    label: "Размер";
+                                    minimum: 0.02;
+                                    maximum: 0.3;
+                                    reset-value: 0.08;
+                                    value <=> root.text-size;
+                                    display: round(root.text-size * 1000) / 10 + " %";
+                                    released => { root.text-changed(); }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- size and format: the size | the format and its quality; what it gives under them
+                    if root.tool == 5: GridLayout {
+                        spacing-horizontal: root.gap;
+                        spacing-vertical: Theme.unit * 2;
+                        Row {
+                            Cell {
+                                LineEdit {
+                                    horizontal-stretch: 1;
+                                    text <=> root.out-width;
+                                    placeholder: "ширина";
+                                    accepted(t) => { root.size-typed(true, t); }
+                                }
+                                // The chain: keep the proportions.
+                                IconButton {
+                                    icon: root.keep-ratio ? Icons.link : Icons.unlink;
+                                    label: root.keep-ratio ? "Пропорции сохраняются" : "Пропорции свободны";
+                                    active: root.keep-ratio;
+                                    clicked => { root.ratio-toggled(); }
+                                }
+                                LineEdit {
+                                    horizontal-stretch: 1;
+                                    text <=> root.out-height;
+                                    placeholder: "высота";
+                                    accepted(t) => { root.size-typed(false, t); }
+                                }
+                                MutedText { text: "px"; vertical-alignment: center; }
+                            }
+                            Cell {
+                                ChoiceDropdown {
+                                    horizontal-stretch: 1;
+                                    choices: root.size-presets;
+                                    value: root.size-preset;
+                                    window-height: root.height;
+                                    picked(name) => { root.size-preset-picked(name); }
+                                }
+                            }
+                            Cell {
+                                ChoiceDropdown {
+                                    horizontal-stretch: 1;
+                                    choices: root.formats;
+                                    value: root.format;
+                                    window-height: root.height;
+                                    picked(name) => { root.format-picked(name); }
+                                }
+                            }
+                        }
+                        Row {
+                            Cell {
+                                MutedText { text: "Было " + root.base-size; vertical-alignment: center; }
+                            }
+                            Cell { }
+                            Cell {
+                                if root.lossy: LabeledSlider {
+                                    horizontal-stretch: 1;
+                                    label: "Качество";
+                                    label-width: Theme.control-height * 2.4;
+                                    minimum: 1;
+                                    maximum: 100;
+                                    reset-value: 92;
+                                    value <=> root.quality;
+                                    display: round(root.quality) + "";
+                                    changed(v) => { root.quality-changed(v, false); }
+                                    released(v) => { root.quality-changed(v, true); }
+                                }
+                            }
+                        }
+                        Row {
+                            Cell {
+                                colspan: 3;
+                                MutedText {
+                                    horizontal-stretch: 1;
+                                    text: root.estimate;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    color: root.upscale ? Theme.danger : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+                                }
+                            }
+                        }
+                        Row { Rectangle { vertical-stretch: 1; } }
+                    }
+                }
+
+                // The tools in the middle of the bottom row; saving on its right.
+                bar := Rectangle {
+                    y: root.settings-height;
+                    height: root.bar-height;
+                    Segmented {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2 - Theme.unit;
+                        items: root.tools;
+                        segment-width: Theme.control-height * 1.4;
+                        selected <=> root.tool;
+                    }
+                    HorizontalLayout {
+                        width: self.preferred-width;
+                        x: parent.width - self.width - root.gap;
+                        y: (parent.height - self.height) / 2 - Theme.unit;
+                        height: Theme.control-height;
+                        spacing: Theme.unit * 2;
+                        Button { text: "Сохранить копию"; enabled: !root.saving; clicked => { root.save-copy(); } }
+                        Button { text: "Сохранить"; kind: ButtonKind.primary; enabled: !root.saving; clicked => { root.save(); } }
+                    }
+                }
+            }
+        }
+
+        Toast {
+            x: (frame.inner-width - self.width) / 2;
+            width: min(frame.inner-width - Theme.unit * 8, self.text-width + Theme.unit * 8);
+            height: Theme.control-height + Theme.unit * 2;
+            property <length> animated-y: frame.inner-height - root.panel-height - self.height - Theme.unit * 4 + (root.note-shown ? 0 : Theme.unit * 4);
+            y: Motion.position(self.animated-y, frame.absolute-position.y);
+            opacity: root.note-shown ? 1 : 0;
+            visible: self.opacity > 0;
+            animate animated-y, opacity { duration: Theme.anim; easing: Motion.easing; }
+            text: root.note;
+        }
+
+        Dialog {
+            width: frame.inner-width;
+            height: frame.inner-height;
+            shown: root.confirm-close;
+            title: "Сохранить изменения?";
+            dismissed => { root.confirm-close = false; }
+            VerticalLayout {
+                spacing: Theme.unit * 4;
+                Text {
+                    text: "Правки не сохранены. «Сохранить» заменит файл, прежний уйдёт в Корзину.";
+                    wrap: word-wrap;
+                    color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+                }
+                HorizontalLayout {
+                    spacing: Theme.unit * 2;
+                    alignment: end;
+                    Button { text: "Отмена"; kind: ButtonKind.ghost; clicked => { root.confirm-close = false; } }
+                    Button { text: "Не сохранять"; kind: ButtonKind.danger; clicked => { root.discard-and-close(); } }
+                    Button { text: "Копией"; clicked => { root.confirm-close = false; root.save-copy(); } }
+                    Button { text: "Сохранить"; kind: ButtonKind.primary; clicked => { root.confirm-close = false; root.save(); } }
+                }
+            }
+        }
+
+        TooltipLayer {
+            width: frame.inner-width;
+            height: frame.inner-height;
+        }
+    }
+}

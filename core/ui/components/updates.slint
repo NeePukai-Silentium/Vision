@@ -1,0 +1,109 @@
+import { Theme, Motion } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Button, ButtonKind } from "button.slint";
+import { IconButton } from "icon-button.slint";
+import { ProgressBar } from "progress-bar.slint";
+import { SettingsCard, SettingsNote } from "settings-page.slint";
+
+// `available`: there is a new version; `loading`: it is being downloaded and put in place; `ready`: it opens with the
+// next start.
+export enum UpdateState { none, available, loading, ready, failed }
+
+// The app's update (core/src/update.rs). The versions as they are shown: «Albedo 0.5.0».
+export global Updates {
+    in property <string> current;
+    in property <string> version;
+    in-out property <UpdateState> state;
+    // 0..1; below zero: how much is left isn't known.
+    in property <float> progress;
+    in property <string> problem;
+    // The plate is on the screen; closed, the update waits in the settings.
+    in-out property <bool> offered;
+    callback accepted();
+    callback dismissed();
+    callback restarted();
+    // Between the threads of update.rs.
+    callback noticed();
+    callback installed();
+}
+
+// What can be done about the update now: one button, or the line of progress.
+component UpdateAction inherits HorizontalLayout {
+    in property <string> offer: "Обновить";
+    if Updates.state == UpdateState.loading: VerticalLayout {
+        alignment: center;
+        width: Theme.control-height * 4;
+        ProgressBar {
+            progress: Updates.progress;
+            indeterminate: Updates.progress < 0;
+            phase: mod(animation-tick() / 1.4s, 1);
+        }
+    }
+    if Updates.state != UpdateState.loading && Updates.state != UpdateState.none: Button {
+        kind: ButtonKind.primary;
+        text: Updates.state == UpdateState.ready ? "Перезапустить" : Updates.state == UpdateState.failed ? "Повторить" : root.offer;
+        clicked => {
+            if Updates.state == UpdateState.ready { Updates.restarted(); } else { Updates.accepted(); }
+        }
+    }
+}
+
+// The offer over the window. Where it stands is up to the place that uses it.
+export component UpdateOffer inherits Rectangle {
+    in property <length> available-width;
+
+    width: min(root.available-width, row.preferred-width);
+    height: row.preferred-height;
+    opacity: Updates.offered ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+    border-radius: Theme.radius;
+    background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+    border-width: Theme.hairline;
+    border-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+    TouchArea { }
+    row := HorizontalLayout {
+        padding: Theme.unit * 2;
+        padding-left: Theme.unit * 4;
+        spacing: Theme.unit * 2;
+        Text {
+            text: Updates.state == UpdateState.loading ? "Загружается " + Updates.version
+                : Updates.state == UpdateState.ready ? "Обновление установлено"
+                : Updates.state == UpdateState.failed ? "Не удалось обновить: " + Updates.problem
+                : "Вышла версия " + Updates.version;
+            vertical-alignment: center;
+            overflow: elide;
+            color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+        }
+        UpdateAction { }
+        if Updates.state != UpdateState.loading: IconButton {
+            icon: Icons.x;
+            clicked => {
+                Updates.offered = false;
+                if Updates.state == UpdateState.available { Updates.dismissed(); }
+            }
+        }
+    }
+}
+
+// The version and its update, in the settings.
+export component UpdateCard inherits SettingsCard {
+    in property <string> app-name;
+    title: "Обновления";
+    HorizontalLayout {
+        spacing: Theme.unit * 3;
+        alignment: start;
+        Text {
+            text: root.app-name + " · " + Updates.current;
+            vertical-alignment: center;
+            min-height: Theme.control-height;
+            color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+        }
+        UpdateAction { offer: "Есть обновление: " + Updates.version; }
+    }
+    SettingsNote {
+        text: Updates.state == UpdateState.failed ? "Не удалось обновить: " + Updates.problem
+            : Updates.state == UpdateState.ready ? "Новая версия установлена и откроется при следующем запуске."
+            : root.app-name + " проверяет обновления при каждом запуске.";
+    }
+}

@@ -1,0 +1,70 @@
+import { Theme } from "../theme.slint";
+
+// A name that is edited where it stands: a tab of Scriptora, the video in the editing of Vision. The same everywhere: F2
+// or a double click begins, the field looks like the text it takes the place of and is as wide as what is typed; Enter
+// accepts, Esc and a click elsewhere leave the old name. A name that can't be taken: the owner tells why in its toast
+// and the field stays.
+export component InlineName {
+    // What is shown, and what the editing starts from.
+    in property <string> text;
+    in property <string> initial: root.text;
+    in property <bool> editing;
+    in property <color> ink;
+    in property <int> font-weight: 400;
+    in property <length> widest: 100000px;
+    callback accepted(string);
+    callback cancelled();
+
+    property <string> typed;
+    // Room for the caret after the last letter.
+    property <length> wanted: root.editing ? measure.preferred-width + Theme.unit : label.preferred-width;
+    width: min(root.widest, root.wanted);
+
+    measure := Text {
+        visible: false;
+        text: root.typed;
+        font-weight: root.font-weight;
+    }
+    label := Text {
+        x: 0;
+        width: parent.width;
+        height: parent.height;
+        visible: !root.editing;
+        text: root.text;
+        font-weight: root.font-weight;
+        overflow: elide;
+        vertical-alignment: center;
+        color: root.ink;
+    }
+    if root.editing: input := TextInput {
+        width: parent.width;
+        height: parent.height;
+        text: root.initial;
+        single-line: true;
+        font-weight: root.font-weight;
+        vertical-alignment: center;
+        color: root.ink;
+        selection-background-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y).with-alpha(0.4);
+        selection-foreground-color: root.ink;
+        edited => { root.typed = self.text; }
+        accepted => { root.accepted(self.text); }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancelled();
+                return accept;
+            }
+            // What the window does by these keys is not for the name.
+            if event.text == Key.F2 || event.text == Key.Tab || event.text == Key.Backtab { return accept; }
+            reject
+        }
+        changed has-focus => {
+            if !self.has-focus { root.cancelled(); }
+        }
+        init => {
+            root.typed = self.text;
+            self.focus();
+            // After the last letter: an offset past the end is the end.
+            self.set-selection-offsets(1000000, 1000000);
+        }
+    }
+}
