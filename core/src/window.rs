@@ -26,7 +26,7 @@ use slint::winit_030::winit::platform::modifier_supplement::KeyEventExtModifierS
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{PhysicalPosition, PhysicalSize};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND, DWMWINDOWATTRIBUTE,
     DwmSetWindowAttribute,
@@ -39,11 +39,12 @@ use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGet
 use windows::Win32::UI::Input::Ime::{CANDIDATEFORM, ImmGetCandidateWindow, ImmGetContext, ImmReleaseContext};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateCaret, DestroyCaret, GWL_STYLE, GetWindowLongW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
-    HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS, SetCaretPos, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_SIZE, WM_SIZING, WS_THICKFRAME, WVR_VALIDRECTS,
+    CreateCaret, DestroyCaret, GWL_STYLE, GWLP_HINSTANCE, GetSystemMetrics, GetWindowLongPtrW, GetWindowLongW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
+    HTTOPRIGHT, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsZoomed, LR_SHARED, LoadImageW, NCCALCSIZE_PARAMS, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+    SendMessageW, SetCaretPos, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS, WM_NCACTIVATE, WM_NCCALCSIZE,
+    WM_NCHITTEST, WM_SETICON, WM_SIZE, WM_SIZING, WS_THICKFRAME, WVR_VALIDRECTS,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 use super::config;
 
@@ -76,6 +77,20 @@ pub fn system_rounds_corners() -> bool {
     }
     let text = String::from_utf16_lossy(&buffer[..(size as usize / 2).saturating_sub(1)]);
     text.trim().parse::<u32>().is_ok_and(|build| build >= 22000)
+}
+
+/// The icon of the exe for the window itself: the pictures of the taskbar and Alt+Tab take it from there.
+fn set_icons(hwnd: HWND) {
+    // SAFETY: the window is alive; the shared icons of the exe's resources (`icon_resource`) live as long as the process.
+    unsafe {
+        let exe = HINSTANCE(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) as *mut c_void);
+        for (kind, width, height) in [(ICON_BIG, SM_CXICON, SM_CYICON), (ICON_SMALL, SM_CXSMICON, SM_CYSMICON)] {
+            let (width, height) = (GetSystemMetrics(width), GetSystemMetrics(height));
+            if let Ok(icon) = LoadImageW(Some(exe), PCWSTR(1 as *const u16), IMAGE_ICON, width, height, LR_SHARED) {
+                SendMessageW(hwnd, WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(icon.0 as isize)));
+            }
+        }
+    }
 }
 
 fn set_attribute(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: i32) {
@@ -130,6 +145,7 @@ impl Keeper {
             if first {
                 first = false;
                 if let Some(hwnd) = hwnd(window) {
+                    set_icons(hwnd);
                     unsafe {
                         let _ = SetWindowSubclass(hwnd, Some(edges), EDGES_SUBCLASS, band as *const AtomicI32 as usize);
                     }

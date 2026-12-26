@@ -240,11 +240,6 @@ impl EditDoc {
         let base = EditDoc { output: self.output, pad_color: self.pad_color, strength: self.strength, ..EditDoc::default() };
         *self == base && self.output.is_original()
     }
-
-    /// Only the size or nothing at all differs: the color and drawing passes can be skipped.
-    pub fn has_pixel_edits(&self) -> bool {
-        !self.adjust.is_neutral() || (!self.preset.is_empty() && self.strength > 0.0) || !self.strokes.is_empty()
-    }
 }
 
 /// Undo and redo: whole documents. A gesture (a slider drag, a stroke) is one step: the window commits it once.

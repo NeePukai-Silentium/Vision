@@ -221,6 +221,9 @@ impl Compressor {
 
     fn compare(self: &Rc<Self>) {
         let Some(window) = self.window.upgrade() else { return };
+        if !Player::has_tools(&self.player) {
+            return;
+        }
         let asked = {
             let player = self.player.borrow();
             let (Some(media), Some(tools)) = (player.media, player.tools.clone()) else { return };

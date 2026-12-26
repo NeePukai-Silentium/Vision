@@ -1,43 +1,12 @@
 import { Theme, Motion } from "../theme.slint";
 import { Icon } from "icon.slint";
 import { PathText } from "path-text.slint";
-import { PageScrollArea } from "scroll-area.slint";
-import { PageFrame } from "page.slint";
+import { ColumnPage } from "column-page.slint";
 
-// The start page of a document app (Arca, Vision): a scrolling column in the middle of the window.
-// Children go top to bottom: the drop zone, then the recent files.
-export component StartPage {
-    in property <bool> active;
-    in property <length> column-width: Theme.control-height * 23.75;
-    // Empty room under the column, so the last row clears a round button in the corner.
-    in property <length> bottom-room: Theme.control-height + Theme.unit * 12;
-
-    property <length> side: max(Theme.unit * 6, (root.width - Theme.scrollbar-gutter - root.column-width) / 2);
-
-    PageFrame {
-        active: root.active;
-        width: root.width;
-        height: root.height;
-
-        PageScrollArea {
-            width: parent.width;
-            height: parent.height;
-            snap-scroll-to-pixels: true;
-            content-height: column.preferred-height;
-
-            column := VerticalLayout {
-                width: parent.width;
-                height: self.preferred-height;
-                padding-left: root.side;
-                padding-right: root.side;
-                padding-top: Theme.unit * 2;
-                padding-bottom: root.bottom-room;
-                spacing: Theme.unit * 6;
-                alignment: start;
-                @children
-            }
-        }
-    }
+// The start page of a document app (Arca, Vision): the drop zone, then the recent files.
+export component StartPage inherits ColumnPage {
+    // The last row clears a round button in the corner.
+    bottom-room: Theme.control-height + Theme.unit * 12;
 }
 
 // Where files are dropped: a large icon, a line of text, and the main actions (children) under it.

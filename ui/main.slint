@@ -17,7 +17,7 @@ import { ThemePicker, ThemeChoice, ThemeCard } from "../core/ui/components/theme
 import { Canvas } from "../core/editor/ui/editor.slint";
 import { Updates, UpdateState, UpdateOffer, UpdateCard } from "../core/ui/components/updates.slint";
 import { StartScreen, RecentVideo } from "start.slint";
-import { ControlBar, SeekPreview, VideoButton, VideoPill, OnVideo, Pointer, HoverHold, Spinner, PlayPulse } from "controls.slint";
+import { ControlBar, SeekPreview, VideoButton, OnVideo, Pointer, Clock, HoverHold, Spinner, PlayPulse } from "controls.slint";
 import { ClipView, FolderItem, FilterView, PlayerHeader, FolderPanel, EdgeTab, EditPlate } from "player.slint";
 
 export { Theme, Palette, Accent, Icons, ThemeChoice, ThemeCard, MenuEntry, ClipView, FolderItem, FilterView, RecentVideo, Pointer, Updates, UpdateState }
@@ -333,14 +333,6 @@ export component MainWindow inherits Window {
         return seconds < 30 ? round(seconds) : round(seconds / 5) * 5;
     }
 
-    pure function clock(seconds: float) -> string {
-        let whole = floor(max(0, seconds));
-        let hours = floor(whole / 3600);
-        let minutes = floor(mod(whole, 3600) / 60);
-        let rest = mod(whole, 60);
-        return (hours > 0 ? hours + ":" + (minutes < 10 ? "0" : "") : "") + minutes + ":" + (rest < 10 ? "0" : "") + rest;
-    }
-
     // Ctrl with +, − and 0 in the edit: nearer (1), farther (−1), 100 % (0).
     property <int> zoom-way;
     property <int> zoom-asked;
@@ -652,7 +644,7 @@ export component MainWindow inherits Window {
                     has-picture: root.seek-thumbs && root.has-preview && !bar.scrubbing;
                     picture: root.preview;
                     ratio: root.preview-ratio;
-                    time: root.clock(self.value);
+                    time: Clock.text(self.value);
                     x: clamp(bottom-area.x + bar.seek-hover-x - self.width / 2, Theme.unit * 2, parent.width - self.width - Theme.unit * 2);
                     // Above the buttons too, when they are over the bar in a narrow window.
                     y: bottom-area.y - self.height - Theme.unit;
@@ -843,6 +835,13 @@ export component MainWindow inherits Window {
                     opacity: root.controls-shown ? 1 : 0;
                     visible: self.opacity > 0;
                     animate opacity { duration: Theme.anim; easing: Motion.easing; }
+                    // As `UpdateBadge` of the other headers.
+                    if Updates.waiting: VideoButton {
+                        accent-icon: true;
+                        icon: Updates.icon;
+                        label: Updates.hint;
+                        clicked => { Updates.act(); }
+                    }
                     VideoButton {
                         icon: Icons.minus;
                         clicked => { root.minimize-window(); }

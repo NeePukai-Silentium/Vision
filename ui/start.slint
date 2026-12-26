@@ -1,8 +1,7 @@
-import { Theme, Motion } from "../core/ui/theme.slint";
+import { Theme } from "../core/ui/theme.slint";
 import { Icons } from "../core/ui/icons.slint";
 import { Card } from "../core/ui/components/page.slint";
 import { StartPage, DropZone, RecentRow } from "../core/ui/components/start.slint";
-import { SectionTitle } from "../core/ui/components/page.slint";
 import { Button, ButtonKind } from "../core/ui/components/button.slint";
 import { ProgressBar } from "../core/ui/components/progress-bar.slint";
 
@@ -38,10 +37,9 @@ export component StartScreen {
 
         DropZone {
             hover: root.drop-hover;
-            icon: root.tools-missing != "" ? Icons.triangle-alert : Icons.play;
+            icon: root.tools-missing == "" ? Icons.play : root.tools-progress < 0 ? Icons.triangle-alert : Icons.download;
             telling: root.drop-hover || root.tools-missing != "";
-            text: root.tools-missing != "" ? "Не найден FFmpeg — без него видео не открыть"
-
+            text: root.tools-missing != "" ? (root.tools-progress < 0 ? "Не удалось скачать FFmpeg — без него видео не открыть" : "Загружается FFmpeg…")
                 : root.drop-hover ? "Смотреть" : "Перетащите видео сюда";
         }
 
@@ -49,7 +47,8 @@ export component StartScreen {
             alignment: center;
             if root.tools-progress < 0: Button {
                 kind: ButtonKind.primary;
-                text: "Скачать FFmpeg";
+                icon: Icons.download;
+                text: "Повторить";
                 clicked => { root.fetch-tools(); }
             }
             if root.tools-progress >= 0: VerticalLayout {
@@ -60,7 +59,8 @@ export component StartScreen {
             }
         }
         if root.tools-missing != "": Text {
-            text: "Это бесплатный набор программ для видео, около 70 МБ, один на все приложения Silentium. Можно положить папку ffmpeg и самостоятельно, сюда:\n" + root.tools-missing;
+            text: "Нужен для просмотра видео. Около 70 МБ, скачивается один раз."
+                + (root.tools-progress < 0 ? "\nМожно скачать самостоятельно и положить папку ffmpeg сюда:\n" + root.tools-missing : "");
             wrap: word-wrap;
             horizontal-alignment: center;
             color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);

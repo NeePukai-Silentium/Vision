@@ -52,7 +52,7 @@ fn char_1251(byte: u8) -> char {
 
 pub fn decode(bytes: &[u8]) -> io::Result<(String, Encoding, Ending)> {
     let utf16 = |data: &[u8], big_endian: bool| -> io::Result<String> {
-        if data.len() % 2 != 0 {
+        if !data.len().is_multiple_of(2) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "Неполный символ UTF-16"));
         }
         let units: Vec<_> = data

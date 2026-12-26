@@ -15,6 +15,8 @@ export component IconButton {
     in property <bool> filled;
     in property <bool> flat;
     in property <bool> text-color;
+    // The icon alone in the accent color.
+    in property <bool> accent-icon;
     // Looks hovered without the mouse (e.g. while a file is dragged over the place it would go).
     in property <bool> highlighted;
     // Hovered (or highlighted), the button takes the look of a primary one: accent fill, light icon.
@@ -71,9 +73,10 @@ export component IconButton {
         width: root.icon-size;
         height: root.icon-size;
         source: root.icon;
-        property <color> plain-ink: root.primary || root.accent-shown || (root.danger-hover && touch.has-hover) ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y)
+        property <color> plain-ink: root.danger-hover && touch.has-hover ? Theme.danger-text
+            : root.primary || root.accent-shown ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y)
             : root.text-color ? Theme.at(self.absolute-position.x, self.absolute-position.y).text
-            : root.active ? root.active-color : root.shown-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+            : root.active ? root.active-color : root.accent-icon ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : root.shown-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
         animate plain-ink { duration: Theme.anim; easing: Motion.easing; }
         colorize: root.emphasis > 0 ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y).mix(self.plain-ink, root.emphasis) : self.plain-ink;
     }

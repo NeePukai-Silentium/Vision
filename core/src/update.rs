@@ -19,13 +19,13 @@ use sha2::{Digest, Sha256};
 use slint::{ComponentHandle, Global};
 
 use crate::silentium::manifest::{Manifest, newer, shown_version};
-use crate::silentium::{apps, files, install_self};
+use crate::silentium::apps::{GITHUB, data_folder};
+use crate::silentium::{files, install_self};
 use crate::{UpdateState, Updates};
 
 #[path = "http.rs"]
 mod http;
 
-const OWNER: &str = "https://raw.githubusercontent.com/NeePukai-Silentium";
 /// The app opens first, then looks for updates.
 const PATIENCE: Duration = Duration::from_secs(3);
 const MAX_TEXT: u64 = 1024 * 1024;
@@ -57,7 +57,7 @@ struct Place {
 
 fn read<T: serde::de::DeserializeOwned>(repo: &str, file: &str) -> io::Result<T> {
     let mut bytes = Vec::new();
-    http::download(&format!("{OWNER}/{repo}/main/{file}"), MAX_TEXT, &mut bytes)?;
+    http::download(&format!("{GITHUB}/{repo}/main/{file}"), MAX_TEXT, &mut bytes)?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 
@@ -119,7 +119,7 @@ struct Staging(PathBuf);
 
 impl Staging {
     fn new() -> io::Result<Self> {
-        let root = apps::install_root().ok_or_else(|| io::Error::other("Нет папки %LOCALAPPDATA%"))?;
+        let root = install_self::root()?;
         let folder = root.join(".staging").join(format!("update-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder)?;
@@ -153,7 +153,7 @@ fn install(manifest: &Manifest, package: &Package, progress: &dyn Fn(f32)) -> io
 pub fn install_component(id: &str, progress: &dyn Fn(f32)) -> io::Result<()> {
     let list: List = read("Silentium", "apps.json")?;
     let package = list.components.into_iter().find(|component| component.id == id).ok_or_else(|| io::Error::other("Компонент не найден"))?;
-    let root = apps::install_root().ok_or_else(|| io::Error::other("Нет папки %LOCALAPPDATA%"))?;
+    let root = install_self::root()?;
     let staging = Staging::new()?;
     let (archive, folder) = (staging.0.join("component.zip"), staging.0.join(id));
     fetch(&package, &archive, progress)?;
@@ -168,15 +168,30 @@ pub fn install_component(id: &str, progress: &dyn Fn(f32)) -> io::Result<()> {
     let _lock = install_self::lock(&root)?;
     let target = root.join("Shared").join(id);
     if target.is_dir() {
-        return Ok(());
+        // Somebody has removed a part of it, or another app has just brought it.
+        return fill(&folder, &target);
     }
     fs::create_dir_all(root.join("Shared"))?;
     fs::rename(&folder, &target)
 }
 
+/// Moves the files that `target` lacks out of `folder`; what is there stays.
+fn fill(folder: &Path, target: &Path) -> io::Result<()> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(folder)? {
+        let (from, to) = { let entry = entry?; (entry.path(), target.join(entry.file_name())) };
+        if from.is_dir() {
+            fill(&from, &to)?;
+        } else if !to.exists() {
+            fs::rename(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
 /// The version that was turned down: it isn't offered at the start any more.
 fn refused_file(manifest: &Manifest) -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Silentium").join(&manifest.name).join("refused-update.txt"))
+    Some(data_folder(&manifest.name)?.join("refused-update.txt"))
 }
 
 /// Looks for an update and does what the user decides. `text`: the app's `silentium.toml`; `repo`: its repository.
@@ -187,23 +202,25 @@ where
     C: ComponentHandle + 'static,
     for<'a> Updates<'a>: Global<'a, C>,
 {
-    // Pictures for checks need no network.
-    if cfg!(feature = "dev") && std::env::var_os("SILENTIUM_SNAPSHOT").is_some() {
-        return;
-    }
     let Ok(manifest) = Manifest::parse(text) else { return };
     let updates = window.global::<Updates>();
     updates.set_current(shown_version(&manifest.version).into());
+    // Pictures for checks need no network; how an update looks is seen there too.
+    if cfg!(feature = "dev") && std::env::var_os("SILENTIUM_SNAPSHOT").is_some() {
+        if std::env::var_os("SILENTIUM_SHOW_UPDATE").is_some() {
+            updates.set_version("Rubedo 9.9.9".into());
+            updates.set_state(UpdateState::Available);
+            updates.set_offered(true);
+        }
+        return;
+    }
     let found: Rc<std::cell::RefCell<Option<Package>>> = Rc::default();
 
     let refused = refused_file(&manifest);
     let (package, file) = (found.clone(), refused.clone());
     updates.on_dismissed(move || {
         if let (Some(package), Some(file)) = (&*package.borrow(), &file) {
-            if let Some(folder) = file.parent() {
-                let _ = fs::create_dir_all(folder);
-            }
-            let _ = files::atomic_write(file, package.version.as_bytes());
+            let _ = files::keep(file, package.version.as_bytes());
         }
     });
 
@@ -276,4 +293,24 @@ where
         }
         let _ = weak.upgrade_in_event_loop(|window| window.global::<Updates>().invoke_noticed());
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_component_gets_back_only_what_it_lacks() {
+        let root = std::env::temp_dir().join(format!("silentium-fill-{}", std::process::id()));
+        let (new, old) = (root.join("new"), root.join("old"));
+        fs::create_dir_all(new.join("bin")).unwrap();
+        fs::create_dir_all(&old).unwrap();
+        fs::write(new.join(r"bin\ffmpeg.exe"), "new").unwrap();
+        fs::write(new.join("licence"), "new").unwrap();
+        fs::write(old.join("licence"), "old").unwrap();
+        fill(&new, &old).unwrap();
+        assert_eq!(fs::read_to_string(old.join(r"bin\ffmpeg.exe")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(old.join("licence")).unwrap(), "old");
+        fs::remove_dir_all(root).unwrap();
+    }
 }

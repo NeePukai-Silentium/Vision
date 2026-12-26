@@ -265,6 +265,9 @@ impl Menu {
     }
 
     fn snapshot(&self, window: &MainWindow) {
+        if !Player::has_tools(&self.player) {
+            return;
+        }
         let player = self.player.borrow();
         let (Some(tools), Some(_)) = (player.tools.clone(), player.media) else { return };
         let (path, at) = (player.path.clone(), player.current);
@@ -286,6 +289,9 @@ impl Menu {
     }
 
     fn info(&self, window: &MainWindow) {
+        if !Player::has_tools(&self.player) {
+            return;
+        }
         let player = self.player.borrow();
         let (Some(tools), Some(media)) = (player.tools.clone(), player.media) else { return };
         let path = player.path.clone();

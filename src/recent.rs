@@ -20,9 +20,8 @@ pub struct Entry {
     pub opened: u64,
 }
 
-
 fn folder() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Silentium\Vision"))
+    crate::silentium::apps::data_folder(crate::APP_NAME)
 }
 
 /// Where the frame of a video is kept.
@@ -60,13 +59,9 @@ impl Recent {
         self.0.retain(|entry| !gone.contains(&entry.path));
     }
 
-
     pub fn save(&self) {
-        let Some(folder) = folder() else { return };
-        if std::fs::create_dir_all(&folder).is_ok()
-            && let Ok(bytes) = serde_json::to_vec(self)
-        {
-            let _ = crate::silentium::files::atomic_write(&folder.join("recent.json"), &bytes);
+        if let (Some(folder), Ok(bytes)) = (folder(), serde_json::to_vec(self)) {
+            let _ = crate::silentium::files::keep(&folder.join("recent.json"), &bytes);
         }
     }
 

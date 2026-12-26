@@ -1,0 +1,42 @@
+import { Theme } from "../theme.slint";
+import { PageScrollArea } from "scroll-area.slint";
+import { PageFrame } from "page.slint";
+
+// A page of a window: a column in the middle that scrolls when it is taller than the window. Children go top to bottom.
+export component ColumnPage {
+    in property <bool> active;
+    // Narrower windows leave `Theme.unit * 6` on each side.
+    in property <length> column-width: Theme.control-height * 23.75;
+    in property <length> gap: Theme.unit * 6;
+    // Empty room under the column.
+    in property <length> bottom-room: Theme.unit * 6;
+
+    property <length> side: max(Theme.unit * 6, (root.width - Theme.scrollbar-gutter - root.column-width) / 2);
+    // How wide the column has come out.
+    out property <length> room: root.width - Theme.scrollbar-gutter - root.side * 2;
+
+    PageFrame {
+        active: root.active;
+        width: root.width;
+        height: root.height;
+
+        PageScrollArea {
+            width: parent.width;
+            height: parent.height;
+            snap-scroll-to-pixels: true;
+            content-height: column.preferred-height;
+
+            column := VerticalLayout {
+                width: parent.width;
+                height: self.preferred-height;
+                padding-left: root.side;
+                padding-right: root.side;
+                padding-top: Theme.unit * 2;
+                padding-bottom: root.bottom-room;
+                spacing: root.gap;
+                alignment: start;
+                @children
+            }
+        }
+    }
+}

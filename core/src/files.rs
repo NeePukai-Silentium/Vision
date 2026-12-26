@@ -134,6 +134,14 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_neighbor(path, bytes, |temp, target| std::fs::rename(temp, target))
 }
 
+/// `atomic_write` of a file whose folder may not be there yet.
+pub fn keep(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    atomic_write(path, bytes)
+}
+
 pub fn atomic_create(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_neighbor(path, bytes, publish_new)
 }

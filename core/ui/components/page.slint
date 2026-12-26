@@ -32,8 +32,8 @@ export component SectionTitle inherits Text {
 // Rounded panel for groups of settings and lists.
 export component Card inherits Rectangle {
     border-radius: Theme.radius;
-    background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
-    border-width: Theme.hairline;
+    background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface).with-alpha(Theme.card-alpha);
+    border-width: Theme.clear-cards ? 0px : Theme.hairline;
     border-color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
 }
 

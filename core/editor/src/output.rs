@@ -80,7 +80,7 @@ pub fn parse_side(text: &str, base: u32) -> Option<u32> {
     } else {
         text.parse::<f64>().ok()?
     };
-    (value.is_finite() && value >= 1.0 && value <= 30_000.0).then_some(value.round() as u32)
+    (1.0..=30_000.0).contains(&value).then_some(value.round() as u32)
 }
 
 /// Upscaling makes the file bigger and the picture no sharper: the window warns about it.

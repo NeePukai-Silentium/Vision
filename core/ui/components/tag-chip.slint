@@ -10,22 +10,25 @@ export component TagChip {
     in property <image> icon;
     in property <bool> selected;
     in property <bool> removable;
+    // A check mark stands before the text while the pill is selected; its place is kept, so nothing moves.
+    in property <bool> checkable;
+    // That mark, and the color of the selected pill.
+    in property <image> mark: Icons.check;
+    // The mark says something of the pill that isn't selected too.
+    in property <bool> mark-stays;
+    in property <color> tone: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
     callback clicked;
     callback removed;
     // Enter or Space while the chip has keyboard focus (and a click, like `clicked`).
     callback chosen;
-    // Width of everything around the text (paddings, icon, counter gap, cross): text width + this = chip width.
-    out property <length> chrome-width: Theme.unit * 3 + (root.removable ? Theme.unit : Theme.unit * 3)
-        + (root.icon.width > 0 ? Theme.icon-size * 0.7 + Theme.unit * 2 : 0px)
-        + (root.removable ? root.height - Theme.unit * 2 + Theme.unit * 2 : 0px);
 
     height: Theme.control-height - Theme.unit * 2;
 
     Rectangle {
         border-radius: self.height / 2;
-        background: root.selected ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y).with-alpha(0.18) : touch.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+        background: root.selected ? root.tone.with-alpha(0.18) : touch.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
         border-width: Theme.hairline;
-        border-color: keys.has-focus ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : root.selected ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+        border-color: keys.has-focus ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : root.selected ? root.tone : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
         animate background, border-color { duration: Theme.anim; easing: Motion.easing; }
     }
 
@@ -45,6 +48,15 @@ export component TagChip {
         padding-left: Theme.unit * 3;
         padding-right: root.removable ? Theme.unit : Theme.unit * 3;
         spacing: Theme.unit * 2;
+        if root.checkable: Icon {
+            width: Theme.icon-size * 0.7;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
+            source: root.mark;
+            colorize: root.tone;
+            opacity: root.selected || root.mark-stays ? 1 : 0;
+            animate opacity { duration: Theme.anim; easing: Motion.easing; }
+        }
         if root.icon.width > 0: Icon {
             width: Theme.icon-size * 0.7;
             height: self.width;
@@ -55,7 +67,7 @@ export component TagChip {
         Text {
             text: root.text;
             overflow: elide;
-            color: root.selected ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+            color: root.selected ? root.tone : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
             font-size: Theme.font-size;
             vertical-alignment: center;
         }

@@ -20,7 +20,7 @@ struct Place {
 pub struct Resume(Vec<Place>);
 
 fn storage() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Silentium/Vision/resume.json"))
+    Some(crate::silentium::apps::data_folder(crate::APP_NAME)?.join("resume.json"))
 }
 
 /// So much at the beginning is not worth going on from, so much at the end is as good as watched, seconds.
@@ -39,10 +39,7 @@ impl Resume {
 
     pub fn save(&self) -> io::Result<()> {
         if let Some(path) = storage() {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            crate::silentium::files::atomic_write(&path, &serde_json::to_vec(self)?)?;
+            crate::silentium::files::keep(&path, &serde_json::to_vec(self)?)?;
         }
         Ok(())
     }

@@ -22,7 +22,7 @@ use crate::sound::Sound;
 use crate::video::compress::even;
 use crate::video::{FramePipe, Media, Tools};
 use crate::{
-    FilterView, FolderItem, MainWindow, Settings, Theme, aspect, clock, compress, places_text, recent, resume, shell_picture, show_recent, silentium, subtitles,
+    FilterView, FolderItem, MainWindow, Settings, Theme, aspect, clock, compress, recent, resume, shell_picture, show_recent, silentium, subtitles,
     task, thumbs, toast,
 };
 
@@ -109,6 +109,13 @@ fn keep_awake(awake: bool) {
     unsafe { SetThreadExecutionState(state) };
 }
 
+/// It goes on as soon as FFmpeg is here.
+pub enum Awaited {
+    Open(PathBuf, bool, Opening),
+    /// The video on the screen: from this place, playing or standing.
+    Place(f64, bool),
+}
+
 /// Who opens a video.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Opening {
@@ -144,6 +151,8 @@ enum Next {
 pub struct Player {
     pub ui: slint::Weak<MainWindow>,
     pub tools: Option<Tools>,
+    /// What the user asked for when there was no FFmpeg for it.
+    pub awaited: Option<Awaited>,
     pub path: PathBuf,
     pub media: Option<Media>,
     pipe: Option<FramePipe>,
@@ -216,6 +225,7 @@ impl Player {
         Self {
             ui: window.as_weak(),
             tools,
+            awaited: None,
             path: PathBuf::new(),
             media: None,
             pipe: None,
@@ -267,18 +277,46 @@ impl Player {
         }
     }
 
+    /// Whether FFmpeg is where it was found: the user may have removed it since. Then another one of this PC is taken; if
+    /// there is none, it is downloaded, and `awaited` goes on after that.
+    pub fn has_tools(player: &Rc<RefCell<Self>>) -> bool {
+        let window = {
+            let mut state = player.borrow_mut();
+            if state.tools.as_ref().is_some_and(Tools::is_there) {
+                return true;
+            }
+            let Some(window) = state.ui.upgrade() else { return false };
+            // It is on its way.
+            if window.get_tools_progress() >= 0.0 {
+                return false;
+            }
+            state.tools = Tools::discover();
+            if state.tools.is_some() {
+                return true;
+            }
+            window
+        };
+        if window.get_opened() {
+            toast(&window, "FFmpeg больше нет на компьютере, он скачивается снова", true);
+        }
+        window.invoke_fetch_tools();
+        false
+    }
+
     // ---- Opening ----
 
     /// The window goes to the player at once, with a small picture of the video and a sign that it is being loaded;
     /// the file is read meanwhile.
     pub fn open(player: &Rc<RefCell<Self>>, path: PathBuf, editing: bool, opening: Opening) {
+        if !Self::has_tools(player) {
+            // The start page shows how the download goes.
+            Self::go_home(player);
+            player.borrow_mut().awaited = Some(Awaited::Open(path, editing, opening));
+            return;
+        }
         let (tools, generation) = {
             let mut state = player.borrow_mut();
-            let Some(window) = state.ui.upgrade() else { return };
-            let Some(tools) = state.tools.clone() else {
-                window.set_tools_missing(places_text().into());
-                return;
-            };
+            let (Some(window), Some(tools)) = (state.ui.upgrade(), state.tools.clone()) else { return };
             state.save_position();
             state.stop();
             state.forget_video();
@@ -792,6 +830,12 @@ impl Player {
 
     /// `ready`: the frames from `position` on, being read already.
     fn start(player: &Rc<RefCell<Self>>, position: f64, playing: bool, ready: Option<FramePipe>) {
+        if !Self::has_tools(player) {
+            let mut state = player.borrow_mut();
+            state.stop();
+            state.awaited = Some(Awaited::Place(position, playing));
+            return;
+        }
         let mut state = player.borrow_mut();
         let (Some(media), Some(tools), Some(window)) = (state.media, state.tools.clone(), state.ui.upgrade()) else { return };
         state.stop();
@@ -1019,7 +1063,7 @@ impl Player {
                 grade.apply(&mut frame);
             }
         }
-        if self.settings.blur && (!self.playing || self.shown_frames % BACKDROP_EVERY == 0)
+        if self.settings.blur && (!self.playing || self.shown_frames.is_multiple_of(BACKDROP_EVERY))
             && let Some(fill) = backdrop(&frame)
         {
             window.set_backdrop(fill);

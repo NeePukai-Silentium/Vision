@@ -11,15 +11,15 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
 };
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, REG_NONE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW,
+    HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD, REG_NONE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegEnumValueW,
     RRF_RT_REG_SZ, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderPath, ShellExecuteW,
+    ASSOCF_NONE, ASSOCSTR_PROGID, AssocQueryStringW, FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderPath, ShellExecuteW,
     ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{HSTRING, Interface, PCWSTR, w};
+use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, w};
 
 use super::manifest::{Manifest, extensions};
 
@@ -30,16 +30,30 @@ fn app_key(id: &str) -> String {
     format!("Silentium.{id}")
 }
 
-/// The files the app opens as the user left them: those it offers itself for, and those it only stands in «Открыть с
-/// помощью» of. A mere offer to be the default makes Windows ask again which program runs a `.bat`.
-fn formats(root: &Path, manifest: &Manifest) -> (Vec<String>, Vec<String>) {
-    let off = super::apps::installed(root).ok().and_then(|mut apps| apps.remove(&manifest.id)).map(|app| app.formats_off).unwrap_or_default();
-    (extensions(&manifest.file_types, true, &off), extensions(&manifest.file_types, false, &off))
+/// The files the app opens as the user left them.
+struct Formats {
+    /// Those it offers itself for.
+    offered: Vec<String>,
+    /// Those it only stands beside. A mere offer to be the default makes Windows ask again which program runs a `.bat`.
+    others: Vec<String>,
+    /// Those with the app in their «Открыть с помощью».
+    open_with: Vec<String>,
 }
 
-/// What was written, to tell when the lists have changed.
-fn signature((offered, others): &(Vec<String>, Vec<String>)) -> String {
-    format!("{} | {}", offered.join(" "), others.join(" "))
+impl Formats {
+    fn read(root: &Path, manifest: &Manifest) -> Self {
+        let app = super::apps::installed(root).ok().and_then(|mut apps| apps.remove(&manifest.id)).unwrap_or_default();
+        let others = extensions(&manifest.file_types, false, &app.formats_off);
+        // Not the default program for a format, it still stands beside the one that is.
+        let known = extensions(&manifest.file_types, true, &[]);
+        let beside = others.iter().filter(|ext| !app.open_with_off.contains(ext)).cloned();
+        Self { offered: extensions(&manifest.file_types, true, &app.formats_off), open_with: beside.chain(known).collect(), others }
+    }
+
+    /// What was written, to tell when the lists have changed.
+    fn signature(&self) -> String {
+        format!("{} | {}", self.offered.join(" "), self.others.join(" "))
+    }
 }
 
 /// The app in its folder of the install root: `<root>\<Name>\<id>.exe`.
@@ -71,14 +85,14 @@ pub fn register_at(root: &Path, exe: &Path, manifest: &Manifest, version: &str) 
         return Ok(());
     }
 
-    let formats = formats(root, manifest);
+    let formats = Formats::read(root, manifest);
     let prog = format!(r"Software\Classes\{id}");
     let own = format!(r"Software\Classes\Applications\{}", manifest.exe);
     let capabilities = format!(r"Software\Silentium\{}\Capabilities", manifest.id);
     // Of the formats of before, only those of now stay.
     remove_tree(&capabilities)?;
     remove_tree(&format!(r"{own}\SupportedTypes"))?;
-    for ext in manifest.file_types.iter().flat_map(|group| &group.extensions).filter(|ext| !formats.0.contains(&ext.to_ascii_lowercase())) {
+    for ext in manifest.file_types.iter().flat_map(|group| &group.extensions).filter(|ext| !formats.offered.contains(&ext.to_ascii_lowercase())) {
         remove_value(&format!(r"Software\Classes\.{}\OpenWithProgids", ext.to_ascii_lowercase()), &id)?;
     }
     Key::create(&prog)?.text("", name)?;
@@ -89,7 +103,7 @@ pub fn register_at(root: &Path, exe: &Path, manifest: &Manifest, version: &str) 
     caps.text("ApplicationDescription", name)?;
     caps.text("ApplicationIcon", &exe.to_string_lossy())?;
     let associations = Key::create(&format!(r"{capabilities}\FileAssociations"))?;
-    for ext in &formats.0 {
+    for ext in &formats.offered {
         associations.text(&format!(".{ext}"), &id)?;
         Key::create(&format!(r"Software\Classes\.{ext}\OpenWithProgids"))?.empty(&id)?;
     }
@@ -97,15 +111,17 @@ pub fn register_at(root: &Path, exe: &Path, manifest: &Manifest, version: &str) 
     Key::create(&format!(r"{own}\shell\open\command"))?.text("", &format!(r#""{}" "%1""#, exe.display()))?;
     // An app without the list stands in «Открыть с помощью» of every file there is.
     let supported = Key::create(&format!(r"{own}\SupportedTypes"))?;
-    for ext in formats.1.iter().chain(&formats.0) {
+    for ext in &formats.open_with {
         supported.text(&format!(".{ext}"), "")?;
     }
-    if formats.0.is_empty() {
+    if formats.offered.is_empty() {
         remove_value(REGISTERED, &id)?;
     } else {
         Key::create(REGISTERED)?.text(&id, &capabilities)?;
     }
-    Key::create(&format!(r"Software\Silentium\{}", manifest.id))?.text("Formats", &signature(&formats))?;
+    let own = Key::create(&format!(r"Software\Silentium\{}", manifest.id))?;
+    own.text("Formats", &formats.signature())?;
+    own.text("OpenWith", &formats.open_with.join(" "))?;
     notify_shell();
     Ok(())
 }
@@ -122,12 +138,14 @@ pub fn registered(root: &Path, manifest: &Manifest, exe: &Path) -> bool {
     if manifest.file_types.is_empty() {
         return true;
     }
-    let formats = formats(root, manifest);
+    let formats = Formats::read(root, manifest);
+    let own = format!(r"Software\Silentium\{}", manifest.id);
     let associations = format!(r"Software\Silentium\{}\Capabilities\FileAssociations", manifest.id);
     value(&format!(r"Software\Classes\{id}\DefaultIcon"), "").as_deref() == Some(&*place)
-        && value(&format!(r"Software\Silentium\{}", manifest.id), "Formats").as_deref() == Some(&*signature(&formats))
-        && (formats.0.is_empty() || value(REGISTERED, &id).is_some())
-        && formats.0.iter().all(|ext| value(&associations, &format!(".{ext}")).as_deref() == Some(&*id))
+        && value(&own, "Formats").as_deref() == Some(&*formats.signature())
+        && value(&own, "OpenWith").as_deref() == Some(&*formats.open_with.join(" "))
+        && (formats.offered.is_empty() || value(REGISTERED, &id).is_some())
+        && formats.offered.iter().all(|ext| value(&associations, &format!(".{ext}")).as_deref() == Some(&*id))
 }
 
 fn value(path: &str, name: &str) -> Option<String> {
@@ -140,9 +158,109 @@ fn value(path: &str, name: &str) -> Option<String> {
     status.is_ok().then(|| String::from_utf16_lossy(&buffer[..(size as usize / 2).saturating_sub(1)]))
 }
 
+// ---- The default program ----
+
+const CHOICES: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts";
+
+/// What the formats had before the app became their default program.
+fn before(manifest: &Manifest) -> String {
+    format!(r"Software\Silentium\{}\Before", manifest.id)
+}
+
+/// The program chosen in Windows for a format stands over what programs write about themselves. Newer Windows keeps the
+/// choice in two places and goes by one of them.
+fn forget_choice(ext: &str) -> io::Result<()> {
+    for place in ["UserChoice", "UserChoiceLatest"] {
+        remove_tree(&format!(r"{CHOICES}\.{ext}\{place}"))?;
+    }
+    Ok(())
+}
+
+/// Another program is written down for the format, one of Windows itself as a rule: Windows lets only the user choose
+/// between them, in its own settings. Told before anything is changed; a format the app already opens isn't held.
+pub fn is_held(id: &str, exe: &str, ext: &str) -> bool {
+    let own = app_key(id);
+    let mut key = HKEY::default();
+    // SAFETY: the subkey is a terminated string, key is the result handle; the wrapper closes it.
+    let opened = unsafe { RegOpenKeyExW(HKEY_CLASSES_ROOT, &HSTRING::from(format!(r".{ext}\OpenWithProgids")), None, KEY_QUERY_VALUE, &mut key) };
+    if opened.is_err() {
+        return false;
+    }
+    let key = Key(key);
+    let mut name = [0u16; 512];
+    let rival = (0..).map_while(|index| {
+        let mut size = name.len() as u32;
+        // SAFETY: the key is open, the buffer and its size in characters live throughout the call.
+        let found = unsafe { RegEnumValueW(key.0, index, Some(PWSTR(name.as_mut_ptr())), &mut size, None, None, None, None) };
+        found.is_ok().then(|| String::from_utf16_lossy(&name[..size as usize]))
+    });
+    rival.into_iter().any(|name| !name.is_empty() && name != own) && !opens_with(id, exe, ext)
+}
+
+/// Makes the registered app the default program for these formats, whatever opened them before. The user has just asked
+/// for it (the launcher's check box): nothing else calls this, no update and no start of an app. Returns the formats
+/// that Windows still opens with another program.
+pub fn make_default(manifest: &Manifest, formats: &[String]) -> io::Result<Vec<String>> {
+    let id = app_key(&manifest.id);
+    let before = Key::create(&before(manifest))?;
+    for ext in formats {
+        let place = format!(r"Software\Classes\.{ext}");
+        let now = value(&place, "").unwrap_or_default();
+        if now != id {
+            before.text(&format!(".{ext}"), &now)?;
+            Key::create(&place)?.text("", &id)?;
+        }
+        // Windows would put its own program back, and not the one the user had chosen.
+        if !is_default(manifest, ext) && !is_held(&manifest.id, &manifest.exe, ext) {
+            // Refused for one format, it must not stop the others: the answer names it.
+            let _ = forget_choice(ext);
+        }
+    }
+    notify_shell();
+    Ok(formats.iter().filter(|ext| !is_default(manifest, ext)).cloned().collect())
+}
+
+/// The formats go back to what opened them before the app; those the app isn't the default program for stay as they are.
+pub fn give_back(manifest: &Manifest, formats: &[String]) -> io::Result<()> {
+    let id = app_key(&manifest.id);
+    for ext in formats {
+        let place = format!(r"Software\Classes\.{ext}");
+        if value(&place, "").is_some_and(|now| now == id) {
+            match value(&before(manifest), &format!(".{ext}")).filter(|before| !before.is_empty()) {
+                Some(before) => Key::create(&place)?.text("", &before)?,
+                None => remove_value(&place, "")?,
+            }
+        }
+        let chosen = value(&format!(r"{CHOICES}\.{ext}\UserChoice"), "ProgId");
+        if chosen.is_some_and(|chosen| chosen == id || chosen.eq_ignore_ascii_case(&format!(r"Applications\{}", manifest.exe))) {
+            forget_choice(ext)?;
+        }
+    }
+    notify_shell();
+    Ok(())
+}
+
+/// Whether a double click on such a file opens the app: the answer of Windows itself.
+pub fn is_default(manifest: &Manifest, ext: &str) -> bool {
+    opens_with(&manifest.id, &manifest.exe, ext)
+}
+
+fn opens_with(id: &str, exe: &str, ext: &str) -> bool {
+    let mut buffer = [0u16; 512];
+    let mut size = buffer.len() as u32;
+    // SAFETY: the buffer and its size in characters live throughout the call.
+    let answer = unsafe {
+        AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_PROGID, &HSTRING::from(format!(".{ext}")), PCWSTR::null(), Some(PWSTR(buffer.as_mut_ptr())), &mut size)
+    };
+    let program = String::from_utf16_lossy(&buffer[..(size as usize).saturating_sub(1).min(buffer.len())]);
+    answer.is_ok() && (program == app_key(id) || program.eq_ignore_ascii_case(&format!(r"Applications\{exe}")))
+}
+
 pub fn unregister(manifest: &Manifest) -> io::Result<()> {
     let id = app_key(&manifest.id);
     let mut failures = Vec::new();
+    let all: Vec<String> = [true, false].iter().flat_map(|&offered| extensions(&manifest.file_types, offered, &[])).collect();
+    failures.extend(give_back(manifest, &all).err());
     for ext in manifest.file_types.iter().flat_map(|group| &group.extensions) {
         let key = format!(r"Software\Classes\.{}\OpenWithProgids", ext.to_ascii_lowercase());
         if let Err(error) = remove_value(&key, &id) {

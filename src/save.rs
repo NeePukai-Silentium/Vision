@@ -183,6 +183,9 @@ pub fn own_format(player: &Player) -> Export {
 /// written, the user changed his mind or it can't be.
 pub fn copy(player: &Rc<RefCell<Player>>, format: Option<Export>) -> bool {
     let Some(window) = player.borrow().ui.upgrade() else { return false };
+    if !Player::has_tools(player) {
+        return false;
+    }
     let format = format.unwrap_or_else(|| own_format(&player.borrow()));
     let Some(job) = Job::of(&player.borrow(), format) else { return false };
     let extension = format.extension();
@@ -295,6 +298,9 @@ fn replace(part: &Path, original: &Path) -> io::Result<()> {
 /// Writes the edit in the place of the original and opens it again. `false`: it can't be written.
 pub fn overwrite(player: &Rc<RefCell<Player>>) -> bool {
     let Some(window) = player.borrow().ui.upgrade() else { return false };
+    if !Player::has_tools(player) {
+        return false;
+    }
     let original = player.borrow().path.clone();
     let format = match overwritable(&player.borrow()) {
         Ok(format) => format,

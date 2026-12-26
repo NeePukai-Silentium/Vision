@@ -4,7 +4,7 @@ import { Icon } from "../core/ui/components/icon.slint";
 import { ScrollArea } from "../core/ui/components/scroll-area.slint";
 import { StepRow } from "../core/ui/components/step-row.slint";
 import { InlineName } from "../core/ui/components/inline-name.slint";
-import { Tooltip } from "../core/ui/components/tooltip.slint";
+import { HintArea } from "../core/ui/components/hint.slint";
 import { OnVideo, VideoPlate, VideoButton, VideoGear, VideoPill, VideoSegments, VideoField, VideoSlider, VolumeControl, TimeText } from "controls.slint";
 
 // A piece of the edit on the track. `x` and `width` are parts of the whole track; the row stays the same piece while
@@ -177,17 +177,10 @@ export component FolderPanel inherits VideoPlate {
         font-weight: 600;
         color: OnVideo.ink;
     }
-    TouchArea {
+    HintArea {
         y: root.pad;
         height: Theme.control-height;
-        changed has-hover => {
-            if self.has-hover {
-                Tooltip.text = root.folder-path;
-                Tooltip.x = title.absolute-position.x + title.width / 2;
-                Tooltip.y = title.absolute-position.y + title.height / 2;
-            }
-            Tooltip.shown = self.has-hover;
-        }
+        text: root.folder-path;
     }
 
     // ---- The videos ----

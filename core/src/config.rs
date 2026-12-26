@@ -45,11 +45,6 @@ impl IniFile {
     }
 }
 
-/// Folder of the running exe.
-pub fn exe_dir() -> Option<PathBuf> {
-    std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
-}
-
 /// A file of the development setup, counted from the app's `<App>\build\release\` as before: `..\..\tests\theme.ini`
 /// is the app's own settings and `..\..\..\Core\tests\styles.ini` the shared ones. The folder is the one the build was
 /// made from (the development build runs installed, from `Programs\Silentium\<App>`, see `install_self`).

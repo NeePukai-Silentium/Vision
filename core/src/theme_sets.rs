@@ -101,7 +101,7 @@ pub fn list(built_in: &str) -> Vec<ThemeSet> {
             sets.push(ThemeSet { id, name, values: palette(values) });
         }
     }
-    sets.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    sets.sort_by_key(|set| set.name.to_lowercase());
     sets.insert(0, ThemeSet { id: BUILT_IN_ID.to_string(), name: BUILT_IN_NAME.to_string(), values: palette(config::values(built_in)) });
     sets
 }

@@ -3,8 +3,21 @@ import { Icons } from "icons.slint";
 import { TitleBar } from "title-bar.slint";
 import { IconButton } from "components/icon-button.slint";
 
-// The settings gear of every app's title bar. It turns when the pointer comes onto it (`gear_*` of styles.ini); a turn
-// that has started plays to the end, coming onto it again meanwhile adds nothing.
+// How a settings gear turns when the pointer comes onto it (`gear_*` of styles.ini): a turn that has started plays to the
+// end, coming onto it again meanwhile adds nothing.
+export component GearTurn {
+    in property <bool> hovered;
+    property <float> target;
+    out property <float> shown: root.target;
+    animate shown { duration: Theme.gear-ms; easing: Motion.gear-easing; }
+    changed hovered => {
+        if root.hovered && root.shown == root.target { root.target += Theme.gear-turn; }
+    }
+    width: 0px;
+    height: 0px;
+}
+
+// The settings gear of every app's title bar.
 export component GearButton {
     in property <bool> active;
     callback clicked;
@@ -12,18 +25,11 @@ export component GearButton {
     width: button.width;
     height: button.height;
 
-    property <float> target;
-    property <float> shown: root.target;
-    animate shown { duration: Theme.gear-ms; easing: Motion.gear-easing; }
-    property <bool> hovered: button.has-hover;
-    changed hovered => {
-        if root.hovered && root.shown == root.target {
-            root.target += Theme.gear-turn;
-        }
-    }
-
+    turn := GearTurn { hovered: button.has-hover; }
     button := IconButton {
-        icon: Icons.settings-turned(root.shown * 1deg);
+        // As tall as the name beside it: the gear takes 22 of the 24 parts of its picture.
+        icon-size: Theme.title-font-size * 24 / 22;
+        icon: Icons.settings-turned(turn.shown * 1deg);
         active: root.active;
         clicked => { root.clicked(); }
     }
@@ -78,6 +84,7 @@ export component AppHeader {
         height: root.height;
         maximized: root.maximized;
         maximizable: root.maximizable;
+        updatable: root.gear;
         empty-pressed => { root.empty-pressed(); }
         minimize => { root.minimize(); }
         toggle-maximize => { root.toggle-maximize(); }

@@ -8,7 +8,7 @@ use std::path::Path;
 
 /// Sends one file or folder to the Recycle Bin without asking (the app asked already).
 pub fn to_recycle_bin(path: &Path) -> io::Result<()> {
-    use windows::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW, SHFileOperationW};
+    use windows::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW};
     let absolute = std::path::absolute(path)?;
     if !absolute.exists() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "Файл не найден"));
@@ -19,7 +19,8 @@ pub fn to_recycle_bin(path: &Path) -> io::Result<()> {
     let mut operation = SHFILEOPSTRUCTW {
         wFunc: FO_DELETE,
         pFrom: windows::core::PCWSTR(from.as_ptr()),
-        fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0 | FOF_SILENT.0) as u16,
+        // Too large for the Recycle Bin, or a disk without one: Windows asks before it deletes for good.
+        fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0 | FOF_SILENT.0 | FOF_WANTNUKEWARNING.0) as u16,
         ..Default::default()
     };
     let code = unsafe { SHFileOperationW(&mut operation) };

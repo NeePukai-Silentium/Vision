@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { IconButton } from "components/icon-button.slint";
+import { Updates, UpdateBadge } from "components/updates.slint";
 
 // Our own title bar: drag the empty part to move the window (the system move, so snapping to screen edges works),
 // double click to maximize, window buttons on the right. The app's own content goes in as children, left to right.
@@ -11,6 +12,8 @@ export component TitleBar {
     in property <bool> maximized;
     // No «maximize» button (Vision's player): «minimize» moves next to «close».
     in property <bool> maximizable: true;
+    // Tells of the app's new version, before the window buttons.
+    in property <bool> updatable: true;
     callback empty-pressed;
     callback minimize;
     callback toggle-maximize;
@@ -25,7 +28,8 @@ export component TitleBar {
     property <length> window-icon: Theme.window-icon-size > 0px ? Theme.window-icon-size : Theme.icon-size;
     // The window buttons with their gaps; the app's content has the rest.
     property <length> maximize-room: root.maximizable ? root.maximize-size + root.spacing : 0px;
-    out property <length> buttons-width: root.minimize-size + root.maximize-room + root.close-size + root.spacing * 2 + root.window-inset;
+    property <length> update-room: root.updatable && Updates.waiting ? root.minimize-size + root.spacing : 0px;
+    out property <length> buttons-width: root.update-room + root.minimize-size + root.maximize-room + root.close-size + root.spacing * 2 + root.window-inset;
     out property <length> content-width: max(0px, root.width - root.buttons-width);
 
     height: Theme.header-height;
@@ -60,6 +64,13 @@ export component TitleBar {
 
     function button-y(size: length) -> length {
         return root.window-inset;
+    }
+
+    if root.update-room > 0px: UpdateBadge {
+        x: root.width - root.buttons-width + root.spacing;
+        y: root.button-y(self.height);
+        size: root.minimize-size;
+        icon-size: root.window-icon;
     }
 
     IconButton {

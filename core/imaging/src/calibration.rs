@@ -64,13 +64,6 @@ fn verdict(result: Option<Match>) -> String {
     }
 }
 
-/// Peak signal to noise ratio in dB between two pictures of the same size (∞ for equal ones).
-pub fn psnr(a: &RgbaImage, b: &RgbaImage) -> f64 {
-    assert_eq!(a.dimensions(), b.dimensions());
-    let mse = a.as_raw().iter().zip(b.as_raw()).map(|(&x, &y)| (f64::from(x) - f64::from(y)).powi(2)).sum::<f64>() / a.as_raw().len() as f64;
-    if mse == 0.0 { f64::INFINITY } else { 10.0 * (255.0f64.powi(2) / mse).log10() }
-}
-
 #[test]
 fn duplicate_search_sees_copies_resizes_and_edits_as_it_should() {
     let base = DynamicImage::ImageRgb8(photo(800, 600, 1));

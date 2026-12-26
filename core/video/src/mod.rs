@@ -174,6 +174,18 @@ fn tempo(speed: f64) -> Vec<String> {
     filters
 }
 
+/// The first line of `ffmpeg -version`: a release from 7.0 on («7.1.1-full_build», «n9.1-12-g79619c55e3») or a build of
+/// the day («2026-12-07-git-…»).
+fn is_new_enough(answer: &str) -> bool {
+    let version = answer.strip_prefix("ffmpeg version ").unwrap_or_default().trim_start_matches('n');
+    let digits: String = version.chars().take_while(char::is_ascii_digit).collect();
+    match digits.parse::<u32>() {
+        Ok(year @ 2000..) => year >= 2025,
+        Ok(major) => major >= 7,
+        Err(_) => false,
+    }
+}
+
 impl Tools {
     pub fn from_dir(directory: &Path) -> Option<Self> {
         for bin in [directory.join("bin"), directory.to_path_buf()] {
@@ -186,9 +198,29 @@ impl Tools {
     }
 
     /// The shared FFmpeg (`Shared\ffmpeg`): where the launcher installs it, next to the app's folder, or — run from
-    /// the development tree (`_<App>\build\release\`) — the tree's own `Shared\ffmpeg`.
+    /// the development tree (`_<App>\build\release\`) — the tree's own `Shared\ffmpeg`. Else the one the user has.
     pub fn discover() -> Option<Self> {
-        Self::places().into_iter().find_map(|place| Self::from_dir(&place))
+        Self::places().into_iter().find_map(|place| Self::from_dir(&place)).or_else(Self::on_path)
+    }
+
+    /// The programs may be removed while the app works.
+    pub fn is_there(&self) -> bool {
+        self.ffmpeg.is_file() && self.ffprobe.is_file()
+    }
+
+    /// The FFmpeg of this PC: the folders of `PATH`, where winget, Scoop, Chocolatey and a careful user put it. It has
+    /// to be whole and new enough. No disk is searched.
+    fn on_path() -> Option<Self> {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .filter(|folder| folder.is_absolute())
+            .filter_map(|folder| {
+                let [ffmpeg, ffprobe, ffplay] = ["ffmpeg.exe", "ffprobe.exe", "ffplay.exe"].map(|name| folder.join(name));
+                (ffmpeg.is_file() && ffprobe.is_file() && ffplay.is_file()).then_some(Self { ffmpeg, ffprobe, ffplay })
+            })
+            .find(|tools| {
+                let answer = command(&tools.ffmpeg).arg("-version").stdin(Stdio::null()).stderr(Stdio::null()).output();
+                answer.is_ok_and(|answer| answer.status.success() && is_new_enough(&String::from_utf8_lossy(&answer.stdout)))
+            })
     }
 
     /// The folders `discover` looks in, in order (shown to the user when none has it).
@@ -196,6 +228,10 @@ impl Tools {
         let mut places = Vec::new();
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
             places.push(PathBuf::from(local).join(r"Programs\Silentium\Shared\ffmpeg"));
+        }
+        // To check a PC without FFmpeg: the tree has one.
+        if cfg!(feature = "dev") && std::env::var_os("SILENTIUM_NO_FFMPEG").is_some() {
+            return places;
         }
         if let Ok(exe) = std::env::current_exe() {
             // Installed: <root>\<App>\<app>.exe next to <root>\Shared.
@@ -627,4 +663,17 @@ pub(crate) fn command(program: &Path) -> Command {
     let mut command = Command::new(program);
     command.creation_flags(CREATE_NO_WINDOW);
     command
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_old_ffmpeg_is_left_alone() {
+        for good in ["7.1.1-full_build-www.gyan.dev", "n9.1-12-g79619c55e3-20261207", "2026-12-07-git-1234567-full_build"] {
+            assert!(super::is_new_enough(&format!("ffmpeg version {good} Copyright (c) 2000-2026")), "{good}");
+        }
+        for bad in ["4.4.1-essentials_build", "n6.1", "2023-01-01-git-1", "N-109000-gabcdef"] {
+            assert!(!super::is_new_enough(&format!("ffmpeg version {bad} Copyright")), "{bad}");
+        }
+    }
 }

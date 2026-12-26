@@ -86,12 +86,16 @@ pub fn on_start(text: &str) {
     }
 }
 
+pub fn root() -> io::Result<PathBuf> {
+    apps::install_root().ok_or_else(|| io::Error::other("Нет папки %LOCALAPPDATA%"))
+}
+
 /// The process that started this one to take its place after an update (`restart`).
 const AFTER: &str = "SILENTIUM_AFTER";
 
 /// Starts the installed copy of the app; it waits until this process has ended and written what it had to.
 pub fn restart(manifest: &Manifest, args: &[OsString]) -> io::Result<()> {
-    let root = apps::install_root().ok_or_else(|| io::Error::other("Нет папки %LOCALAPPDATA%"))?;
+    let root = root()?;
     let exe = root.join(&manifest.name).join(&manifest.exe);
     Command::new(exe).args(args).env(AFTER, std::process::id().to_string()).spawn().map(drop)
 }
@@ -166,7 +170,7 @@ pub fn warm_up(exe: &Path, argument: &str) {
 
 /// Puts the running exe in its place and records it. Returns the installed exe.
 pub fn install(manifest: &Manifest, text: &str) -> io::Result<PathBuf> {
-    let root = apps::install_root().ok_or_else(|| io::Error::other("Нет папки %LOCALAPPDATA%"))?;
+    let root = root()?;
     let current = std::env::current_exe()?;
     let folder = root.join(&manifest.name);
     fs::create_dir_all(&folder)?;
@@ -189,19 +193,10 @@ pub fn install(manifest: &Manifest, text: &str) -> io::Result<PathBuf> {
         registration::shortcut(&manifest.name, &target)?;
         return Ok(target);
     }
-    let version = recorded_version(&manifest.version);
     let mut installed = records(&root)?;
-    installed.insert(
-        manifest.id.clone(),
-        InstalledApp {
-            version: version.clone(),
-            exe: Path::new(&manifest.name).join(&manifest.exe),
-            provides: manifest.provides.clone(),
-            formats_off: installed.get(&manifest.id).map(|app| app.formats_off.clone()).unwrap_or_default(),
-        },
-    );
+    record(&mut installed, manifest, Path::new(&manifest.name).join(&manifest.exe));
     write_records(&root, &installed)?;
-    registration::register(&root, manifest, &version)?;
+    registration::register(&root, manifest, &recorded_version(&manifest.version))?;
     Ok(target)
 }
 
@@ -211,6 +206,13 @@ pub fn recorded_version(text: &str) -> String {
         Some((_, stage)) if !text.contains('-') => format!("{text}-{}", stage.label().to_ascii_lowercase()),
         _ => text.to_string(),
     }
+}
+
+/// Writes down that the app stands at `exe`; what the user chose about its formats before stays.
+pub fn record(installed: &mut InstalledApps, manifest: &Manifest, exe: PathBuf) {
+    let app = InstalledApp { version: recorded_version(&manifest.version), exe, provides: manifest.provides.clone(), ..Default::default() };
+    let app = app.with_choice_of(installed.get(&manifest.id));
+    installed.insert(manifest.id.clone(), app);
 }
 
 pub fn records(root: &Path) -> io::Result<InstalledApps> {
@@ -229,11 +231,12 @@ pub fn write_records(root: &Path, records: &InstalledApps) -> io::Result<()> {
 pub fn lock(root: &Path) -> io::Result<fs::File> {
     fs::create_dir_all(root)?;
     let path = root.join(".install.lock");
+    const IN_USE: i32 = 32;
     let mut tries = 0;
     loop {
         match OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(&path) {
             Ok(file) => return Ok(file),
-            Err(_) if tries < 50 => {
+            Err(error) if error.raw_os_error() == Some(IN_USE) && tries < 50 => {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -243,7 +246,7 @@ pub fn lock(root: &Path) -> io::Result<fs::File> {
 }
 
 fn uninstall_self(manifest: &Manifest) -> io::Result<()> {
-    let root = apps::install_root().ok_or_else(|| io::Error::other("Нет папки %LOCALAPPDATA%"))?;
+    let root = root()?;
     let current = std::env::current_exe()?;
     let folder = root.join(&manifest.name);
     let own_folder = same(&current, &folder.join(&manifest.exe));

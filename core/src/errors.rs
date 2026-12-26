@@ -2,14 +2,13 @@
 //! in the code, so a failure on someone's computer can be found. The file stays on that computer.
 
 use std::io::Write;
-use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The file starts over when it grows past this.
 const LIMIT: u64 = 256 * 1024;
 
 pub fn keep(app: &str, version: &str) {
-    let Some(folder) = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Silentium").join(app)) else { return };
+    let Some(folder) = super::apps::data_folder(app) else { return };
     let version = version.to_string();
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

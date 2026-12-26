@@ -10,7 +10,7 @@ import { AppHeader } from "../../ui/app-header.slint";
 import { HScrollArea } from "../../ui/components/scroll-area.slint";
 import { WindowFrame } from "../../ui/window-frame.slint";
 import { Button, ButtonKind } from "../../ui/components/button.slint";
-import { Slider, LabeledSlider } from "../../ui/components/slider.slint";
+import { LabeledSlider } from "../../ui/components/slider.slint";
 import { Segmented, Segment } from "../../ui/components/segmented.slint";
 import { LineEdit } from "../../ui/components/line-edit.slint";
 import { Dialog } from "../../ui/components/dialog.slint";
@@ -24,7 +24,6 @@ export enum EditAction { left, right, horizontal, vertical, undo, redo, reset-cr
 
 export struct TextBox { x: float, y: float, width: float, height: float, selected: bool }
 export struct FilterThumb { name: string, picture: image }
-export struct SliderInfo { label: string, value: float, minimum: float }
 
 component Swatch inherits Rectangle {
     in property <color> fill;
@@ -497,7 +496,6 @@ export component PhotoEditor inherits Window {
     in-out property <float> strength: 1;
     // color
     in-out property <[float]> adjust: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    in-out property <int> color-group: 0;
     // brush
     in-out property <int> brush-mode: 0;
     in-out property <float> brush-size: 0.02;
@@ -579,8 +577,6 @@ export component PhotoEditor inherits Window {
     property <length> panel-height: root.settings-height + root.bar-height;
     property <length> gap: Theme.unit * 6;
     property <length> mode-width: Theme.control-height * 2.6 * 2 + Theme.unit * 2;
-
-    public function fit-view() { canvas.fit-all(); }
 
     keys := FocusScope {
         key-pressed(event) => {

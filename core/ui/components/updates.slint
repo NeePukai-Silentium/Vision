@@ -3,7 +3,8 @@ import { Icons } from "../icons.slint";
 import { Button, ButtonKind } from "button.slint";
 import { IconButton } from "icon-button.slint";
 import { ProgressBar } from "progress-bar.slint";
-import { SettingsCard, SettingsNote } from "settings-page.slint";
+import { AnimatedCard, SectionTitle } from "page.slint";
+import { SettingsNote } from "settings-page.slint";
 
 // `available`: there is a new version; `loading`: it is being downloaded and put in place; `ready`: it opens with the
 // next start.
@@ -14,6 +15,8 @@ export global Updates {
     in property <string> current;
     in property <string> version;
     in-out property <UpdateState> state;
+    // There is something for the user to press.
+    out property <bool> waiting: state != UpdateState.none && state != UpdateState.loading;
     // 0..1; below zero: how much is left isn't known.
     in property <float> progress;
     in property <string> problem;
@@ -25,34 +28,44 @@ export global Updates {
     // Between the threads of update.rs.
     callback noticed();
     callback installed();
+
+    // What a press on any of the buttons does, and what it is called.
+    public function act() {
+        if root.state == UpdateState.ready { root.restarted(); } else { root.accepted(); }
+    }
+    out property <string> action: state == UpdateState.ready ? "Перезапустить" : state == UpdateState.failed ? "Повторить" : "Обновить";
+    out property <string> hint: state == UpdateState.available ? "Обновить до " + version : action;
+    out property <image> icon: state == UpdateState.available ? Icons.download : Icons.refresh-cw;
 }
 
-// What can be done about the update now: one button, or the line of progress.
-component UpdateAction inherits HorizontalLayout {
-    in property <string> offer: "Обновить";
-    if Updates.state == UpdateState.loading: VerticalLayout {
-        alignment: center;
-        width: Theme.control-height * 4;
-        ProgressBar {
-            progress: Updates.progress;
-            indeterminate: Updates.progress < 0;
-            phase: mod(animation-tick() / 1.4s, 1);
-        }
+// How far the update is, at the lower edge of its card. The room for it is always there.
+component UpdateProgress inherits Rectangle {
+    height: Theme.unit * 1.5;
+    opacity: Updates.state == UpdateState.loading ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: Theme.anim; easing: Motion.easing; }
+    if root.visible: ProgressBar {
+        width: parent.width;
+        progress: Updates.progress;
+        indeterminate: Updates.progress < 0;
+        phase: Updates.progress < 0 ? mod(animation-tick() / 1.4s, 1) : 0;
     }
-    if Updates.state != UpdateState.loading && Updates.state != UpdateState.none: Button {
-        kind: ButtonKind.primary;
-        text: Updates.state == UpdateState.ready ? "Перезапустить" : Updates.state == UpdateState.failed ? "Повторить" : root.offer;
-        clicked => {
-            if Updates.state == UpdateState.ready { Updates.restarted(); } else { Updates.accepted(); }
-        }
-    }
+}
+
+// There is a new version: the window button of `TitleBar`, before «minimize». Show it while `Updates.waiting`.
+export component UpdateBadge inherits IconButton {
+    accent-icon: true;
+    icon: Updates.icon;
+    label: Updates.hint;
+    clicked => { Updates.act(); }
 }
 
 // The offer over the window. Where it stands is up to the place that uses it.
 export component UpdateOffer inherits Rectangle {
     in property <length> available-width;
+    property <bool> goes: Updates.state == UpdateState.loading;
 
-    width: min(root.available-width, row.preferred-width);
+    width: min(root.available-width, max(row.preferred-width, Theme.control-height * 9));
     height: row.preferred-height;
     opacity: Updates.offered ? 1 : 0;
     visible: self.opacity > 0;
@@ -67,16 +80,27 @@ export component UpdateOffer inherits Rectangle {
         padding-left: Theme.unit * 4;
         spacing: Theme.unit * 2;
         Text {
-            text: Updates.state == UpdateState.loading ? "Загружается " + Updates.version
-                : Updates.state == UpdateState.ready ? "Обновление установлено"
+            horizontal-stretch: 1;
+            min-height: Theme.control-height;
+            visible: !root.goes;
+            text: root.goes ? "" : Updates.state == UpdateState.ready ? "Обновление установлено"
                 : Updates.state == UpdateState.failed ? "Не удалось обновить: " + Updates.problem
                 : "Вышла версия " + Updates.version;
             vertical-alignment: center;
             overflow: elide;
             color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
         }
-        UpdateAction { }
-        if Updates.state != UpdateState.loading: IconButton {
+        if Updates.waiting: IconButton {
+            round: true;
+            accent-icon: true;
+            accent-hover: true;
+            icon: Updates.icon;
+            label: Updates.action;
+            clicked => { Updates.act(); }
+        }
+        if !root.goes: IconButton {
+            round: true;
+            accent-icon: true;
             icon: Icons.x;
             clicked => {
                 Updates.offered = false;
@@ -84,26 +108,55 @@ export component UpdateOffer inherits Rectangle {
             }
         }
     }
+    // The same room over the words, under them and under the line.
+    if root.goes: VerticalLayout {
+        padding-left: Theme.unit * 4;
+        padding-right: Theme.unit * 4;
+        alignment: space-evenly;
+        Text {
+            text: "Идёт обновление…";
+            horizontal-alignment: center;
+            color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+        }
+        UpdateProgress { }
+    }
 }
 
 // The version and its update, in the settings.
-export component UpdateCard inherits SettingsCard {
+export component UpdateCard inherits AnimatedCard {
     in property <string> app-name;
-    title: "Обновления";
-    HorizontalLayout {
+    VerticalLayout {
+        padding: Theme.unit * 4;
+        padding-bottom: Theme.unit * 6;
         spacing: Theme.unit * 3;
-        alignment: start;
-        Text {
-            text: root.app-name + " · " + Updates.current;
-            vertical-alignment: center;
-            min-height: Theme.control-height;
-            color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+        SectionTitle { text: "Обновления"; }
+        HorizontalLayout {
+            spacing: Theme.unit * 3;
+            alignment: start;
+            Text {
+                text: root.app-name + " · " + Updates.current;
+                vertical-alignment: center;
+                min-height: Theme.control-height;
+                color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+            }
+            if Updates.waiting: Button {
+                kind: ButtonKind.primary;
+                icon: Updates.icon;
+                tip: Updates.state == UpdateState.available ? Updates.hint : "";
+                text: Updates.action;
+                clicked => { Updates.act(); }
+            }
         }
-        UpdateAction { offer: "Есть обновление: " + Updates.version; }
+        SettingsNote {
+            text: Updates.state == UpdateState.loading ? "Идёт обновление до " + Updates.version + "…"
+                : Updates.state == UpdateState.failed ? "Не удалось обновить: " + Updates.problem
+                : Updates.state == UpdateState.ready ? "Новая версия установлена и откроется при следующем запуске."
+                : root.app-name + " проверяет обновления при каждом запуске.";
+        }
     }
-    SettingsNote {
-        text: Updates.state == UpdateState.failed ? "Не удалось обновить: " + Updates.problem
-            : Updates.state == UpdateState.ready ? "Новая версия установлена и откроется при следующем запуске."
-            : root.app-name + " проверяет обновления при каждом запуске.";
+    UpdateProgress {
+        x: Theme.unit * 4;
+        y: parent.height - self.height - Theme.unit * 2.5;
+        width: parent.width - Theme.unit * 8;
     }
 }

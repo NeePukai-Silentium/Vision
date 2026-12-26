@@ -59,7 +59,7 @@ use std::time::Duration;
 
 use folder::file_name;
 use leave::{Leave, leave};
-use player::{Opening, Player, backdrop};
+use player::{Awaited, Opening, Player, backdrop};
 use serde::{Deserialize, Serialize};
 use slint::winit_030::WinitWindowAccessor;
 use slint::winit_030::winit::event::WindowEvent;
@@ -123,7 +123,7 @@ impl Default for Settings {
 
 impl Settings {
     fn file() -> Option<PathBuf> {
-        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Silentium\Vision\settings.json"))
+        Some(silentium::apps::data_folder(APP_NAME)?.join("settings.json"))
     }
 
     fn load() -> Self {
@@ -131,12 +131,8 @@ impl Settings {
     }
 
     fn save(&self) {
-        let Some(file) = Self::file() else { return };
-        if let Some(folder) = file.parent() {
-            let _ = std::fs::create_dir_all(folder);
-        }
-        if let Ok(text) = serde_json::to_vec_pretty(self) {
-            let _ = std::fs::write(file, text);
+        if let (Some(file), Ok(text)) = (Self::file(), serde_json::to_vec_pretty(self)) {
+            let _ = silentium::files::keep(&file, &text);
         }
     }
 }
@@ -517,7 +513,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         }
         if player.subtitles.is_empty() {
-            toast(&window, "Субтитров рядом с видео нет — файл можно выбрать в меню ⋯ → Субтитры", false);
+            toast(&window, "Субтитров рядом с видео нет. Файл можно выбрать в меню плеера", false);
             return;
         }
         player.subtitles_enabled = !player.subtitles_enabled;
@@ -594,6 +590,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let owner = player.clone();
     window.on_fetch_tools(move || {
         let Some(window) = owner.borrow().ui.upgrade() else { return };
+        if window.get_tools_progress() >= 0.0 {
+            return;
+        }
+        window.set_tools_missing(places_text().into());
         window.set_tools_progress(0.0);
         let (bar, owner) = (window.as_weak(), owner.clone());
         task::run(
@@ -610,7 +610,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if tools.is_some() {
                             window.set_tools_missing(Default::default());
                         }
-                        owner.borrow_mut().tools = tools;
+                        let awaited = {
+                            let mut player = owner.borrow_mut();
+                            player.tools = tools;
+                            player.awaited.take()
+                        };
+                        match awaited {
+                            Some(Awaited::Open(path, editing, opening)) => Player::open(&owner, path, editing, opening),
+                            _ if !window.get_opened() => {}
+                            Some(Awaited::Place(position, playing)) => {
+                                toast(&window, "FFmpeg снова на месте", false);
+                                Player::play_at(&owner, position, playing);
+                            }
+                            None => toast(&window, "FFmpeg снова на месте", false),
+                        }
                     }
                     Some(Err(error)) => toast(&window, format!("Не удалось скачать FFmpeg: {error}"), true),
                     None => toast(&window, "Не удалось скачать FFmpeg", true),
@@ -788,20 +801,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(path) => Player::open(&player, std::path::absolute(&path).unwrap_or_else(|_| PathBuf::from(&path)), editing, Opening::Started),
         None => show_recent(&window, &player),
     }
-    #[cfg(feature = "dev")]
-    if let Some((view, out)) = &mut snapshot {
-        let weak = window.as_weak();
-        view.on_move(move |at| {
-            if let Some(window) = weak.upgrade() {
-                window.global::<Pointer>().set_x(at.x);
-                window.global::<Pointer>().set_y(at.y);
-            }
-        });
-        window.show()?;
-        view.play(out)?;
-        player.borrow_mut().close();
-        save::stop();
-        return Ok(());
+    if player.borrow().tools.is_none() {
+        window.invoke_fetch_tools();
     }
     let owner = player.clone();
     update::watch(&window, include_str!("../silentium.toml"), "Vision", move |window, asked| {
@@ -822,6 +823,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = window.hide();
         Some(watching.map(PathBuf::into_os_string).into_iter().collect())
     });
+    #[cfg(feature = "dev")]
+    if let Some((view, out)) = &mut snapshot {
+        let weak = window.as_weak();
+        view.on_move(move |at| {
+            if let Some(window) = weak.upgrade() {
+                window.global::<Pointer>().set_x(at.x);
+                window.global::<Pointer>().set_y(at.y);
+            }
+        });
+        window.show()?;
+        view.play(out)?;
+        player.borrow_mut().close();
+        save::stop();
+        return Ok(());
+    }
     window.run()?;
     player.borrow_mut().close();
     save::stop();

@@ -1,43 +1,11 @@
 import { Theme } from "../theme.slint";
-import { PageScrollArea } from "scroll-area.slint";
-import { PageFrame, AnimatedCard, SectionTitle } from "page.slint";
+import { AnimatedCard, SectionTitle } from "page.slint";
+import { ColumnPage } from "column-page.slint";
 import { Toggle } from "toggle.slint";
 
-// The settings of every app: a page in place of the window's content (not a window over it), a column of cards in
-// the middle that scrolls when it is taller than the window. The gear in the title bar opens and closes it; Esc too.
-// Cards go in as children, top to bottom.
-export component SettingsPage {
-    in property <bool> active;
-    // The column's width; narrower windows leave `Theme.unit * 6` on each side.
-    in property <length> column-width: Theme.control-height * 23.75;
-
-    property <length> side: max(Theme.unit * 6, (root.width - Theme.scrollbar-gutter - root.column-width) / 2);
-
-    PageFrame {
-        active: root.active;
-        width: root.width;
-        height: root.height;
-
-        PageScrollArea {
-            width: parent.width;
-            height: parent.height;
-            snap-scroll-to-pixels: true;
-            content-height: column.preferred-height;
-
-            column := VerticalLayout {
-                width: parent.width;
-                height: self.preferred-height;
-                padding-left: root.side;
-                padding-right: root.side;
-                padding-top: Theme.unit * 2;
-                padding-bottom: Theme.unit * 6;
-                spacing: Theme.unit * 6;
-                alignment: start;
-                @children
-            }
-        }
-    }
-}
+// The settings of every app: a page in place of the window's content (not a window over it). The gear in the title bar
+// opens and closes it; Esc too. Cards go in as children, top to bottom.
+export component SettingsPage inherits ColumnPage { }
 
 // One group of settings: a card with a title, its controls under it.
 export component SettingsCard inherits AnimatedCard {

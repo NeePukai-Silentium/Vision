@@ -1,6 +1,8 @@
 import { Theme, Motion } from "../core/ui/theme.slint";
 import { Icons } from "../core/ui/icons.slint";
 import { Icon } from "../core/ui/components/icon.slint";
+import { GearTurn } from "../core/ui/app-header.slint";
+import { Hint } from "../core/ui/components/hint.slint";
 import { Tooltip } from "../core/ui/components/tooltip.slint";
 import { Segment } from "../core/ui/components/segmented.slint";
 
@@ -60,6 +62,7 @@ export component VideoButton {
     in property <image> icon;
     in property <string> label;
     in property <bool> active;
+    in property <bool> accent-icon;
     in property <bool> enabled: true;
     // A dark circle under the icon even without the mouse (the window buttons in the corner).
     in property <bool> backed;
@@ -92,7 +95,7 @@ export component VideoButton {
         width: root.icon-size;
         height: root.icon-size;
         source: root.icon;
-        colorize: root.active ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : OnVideo.ink;
+        colorize: root.active || root.accent-icon ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : OnVideo.ink;
     }
     touch := TouchArea {
         enabled: root.enabled;
@@ -104,20 +107,15 @@ export component VideoButton {
     }
 }
 
-// The gear of the player's header: it turns under the mouse as the gears of the other windows do.
+// The gear of the player's header.
 export component VideoGear {
     callback clicked;
     width: button.width;
     height: button.height;
-    property <float> target;
-    property <float> shown: root.target;
-    animate shown { duration: Theme.gear-ms; easing: Motion.gear-easing; }
-    property <bool> hovered: button.has-hover;
-    changed hovered => {
-        if root.hovered && root.shown == root.target { root.target += Theme.gear-turn; }
-    }
+    turn := GearTurn { hovered: button.has-hover; }
     button := VideoButton {
-        icon: Icons.settings-turned(root.shown * 1deg);
+        icon-size: Theme.title-font-size;
+        icon: Icons.settings-turned(turn.shown * 1deg);
         clicked => { root.clicked(); }
     }
 }
@@ -177,18 +175,13 @@ export component VideoPill {
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        changed has-hover => {
-            let tip = root.label != "" ? root.label : root.compact ? root.text : "";
-            if self.has-hover && tip != "" {
-                Tooltip.text = tip;
-                Tooltip.x = root.absolute-position.x + root.width / 2;
-                Tooltip.y = root.absolute-position.y + root.height / 2;
-                Tooltip.shown = true;
-            } else if tip != "" {
-                Tooltip.shown = false;
-            }
-        }
         clicked => { root.clicked(); }
+    }
+    Hint {
+        hovered: touch.has-hover;
+        text: root.label != "" ? root.label : root.compact ? root.text : "";
+        anchor-x: root.absolute-position.x + root.width / 2;
+        anchor-y: root.absolute-position.y + root.height / 2 + Theme.unit * 3;
     }
 }
 
@@ -493,6 +486,17 @@ component TimeCell inherits Text {
     vertical-alignment: center;
 }
 
+// «1:05», «1:02:03».
+export global Clock {
+    public pure function text(seconds: float) -> string {
+        let whole = floor(max(0, seconds));
+        let hours = floor(whole / 3600);
+        let minutes = floor(mod(whole, 3600) / 60);
+        let rest = mod(whole, 60);
+        return (hours > 0 ? hours + ":" + (minutes < 10 ? "0" : "") : "") + minutes + ":" + (rest < 10 ? "0" : "") + rest;
+    }
+}
+
 // «1:05 / 12:30» that stays as wide as it is for the whole video: every digit of the part that runs has a place of its
 // own, as wide as the widest one.
 export component TimeText {
@@ -518,14 +522,6 @@ export component TimeText {
     property <bool> with-hours: root.duration >= 3600;
     property <bool> with-tens: root.duration >= 600;
 
-    pure function clock(seconds: float) -> string {
-        let whole = floor(max(0, seconds));
-        let hours = floor(whole / 3600);
-        let minutes = floor(mod(whole, 3600) / 60);
-        let rest = mod(whole, 60);
-        return (hours > 0 ? hours + ":" + (minutes < 10 ? "0" : "") : "") + minutes + ":" + (rest < 10 ? "0" : "") + rest;
-    }
-
     row := HorizontalLayout {
         height: root.height;
         // The sign stands right before the first digit, whichever place that is.
@@ -542,7 +538,7 @@ export component TimeText {
         TimeCell { text: ":"; }
         TimeCell { least: root.digit; text: floor(root.seconds / 10); }
         TimeCell { least: root.digit; text: mod(root.seconds, 10); }
-        TimeCell { text: " / " + root.clock(root.duration); }
+        TimeCell { text: " / " + Clock.text(root.duration); }
     }
 }
 
@@ -606,7 +602,6 @@ export component ControlBar {
     out property <float> seek-hover-value: seek.hover-value;
     // Where the mouse is over the seek bar, in this bar's coordinates.
     out property <length> seek-hover-x: seek.x + seek.hover-x;
-    out property <length> seek-y: seek.y;
     callback rewind();
     callback toggle-play();
     callback mute();

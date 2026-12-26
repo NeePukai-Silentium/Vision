@@ -1,6 +1,8 @@
 import { Theme, Motion } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Icon } from "icon.slint";
+import { Hint } from "hint.slint";
+import { Tooltip } from "tooltip.slint";
 
 export enum ButtonKind { normal, primary, danger, ghost }
 
@@ -32,6 +34,8 @@ export component Button {
     in property <bool> enabled: true;
     // It opens a list.
     in property <bool> opens;
+    // The tooltip, for what the word doesn't say.
+    in property <string> tip;
     callback clicked;
 
     property <bool> filled: kind == ButtonKind.primary || kind == ButtonKind.danger;
@@ -39,8 +43,9 @@ export component Button {
         : kind == ButtonKind.danger ? Theme.danger
         : kind == ButtonKind.ghost ? transparent
         : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
-    property <color> hover-fill: filled ? fill.mix((Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text), 85%) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover);
-    property <color> ink: filled ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+    // Red gets darker under the mouse in both looks, for its light letters.
+    property <color> hover-fill: kind == ButtonKind.danger ? fill.mix(Theme.light-palette.text, 85%) : filled ? fill.mix((Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text), 85%) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover);
+    property <color> ink: kind == ButtonKind.danger ? Theme.danger-text : filled ? Theme.accent-text-at(self.absolute-position.x, self.absolute-position.y) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
 
     height: Theme.control-height;
     opacity: enabled ? 1 : 0.5;
@@ -81,7 +86,16 @@ export component Button {
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => {
+            if root.tip != "" { Tooltip.shown = false; }
+            root.clicked();
+        }
+    }
+    if root.tip != "": Hint {
+        hovered: touch.has-hover;
+        text: root.tip;
+        anchor-x: root.absolute-position.x + root.width / 2;
+        anchor-y: root.absolute-position.y + root.height / 2 + Theme.unit * 3;
     }
 
     keys := ButtonKeys {

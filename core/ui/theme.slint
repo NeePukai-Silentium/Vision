@@ -32,6 +32,10 @@ export global Theme {
     out property <color> accent: dark ? dark-accent.color : light-accent.color;
     out property <color> accent-text: dark ? dark-accent.text : light-accent.text;
     in property <color> danger: #e4587c;
+    // Light on it in both looks: dark letters are hard to read on red.
+    out property <color> danger-text: light-accent.text;
+    // Something to know before going on; far from the accent of both looks.
+    out property <color> warning: dark ? #f2a65a : #cc5500;
     out property <brush> backdrop: @linear-gradient(135deg, color.bg 0%, color.bg2 100%);
 
     // Borders and separators, not configurable.
@@ -80,6 +84,9 @@ export global Theme {
     // Windows 10: the window draws its own rounded corners and shadow inside a transparent margin.
     // Windows 11 rounds the corners itself.
     in property <bool> own-corners;
+    // The cards let the picture behind the window's content through (the launcher's landscape) and have no frame.
+    in-out property <bool> clear-cards;
+    out property <float> card-alpha: clear-cards ? 0.66 : 1;
     out property <length> shadow-margin: unit * 3;
 
     // ---- Switching dark ↔ light ----
